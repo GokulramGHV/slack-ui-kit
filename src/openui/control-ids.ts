@@ -10,15 +10,18 @@
  * gets an invisible tag at the start of its label, and after rendering the tag
  * is read back, the action id is set to the name, and the tag is removed.
  *
- * The tag carries a random number chosen for each render, and the marker
- * characters are stripped from the template and the state first, so text a
- * user typed can never pass for a tag. A tag counts only at the very start of a
+ * The tag carries a random 32-bit number chosen for each render, and the marker
+ * characters are stripped from the template first and from every button label
+ * after rendering (the saved state is left as typed), so text a user typed can
+ * never pass for a tag. A tag counts only at the very start of a
  * button's text, on a button OpenUI named `el_N`. If one tag shows on several
  * buttons (a Button inside @Each) none of them is renamed.
  *
- * Not tagged: Buttons whose first argument is not a plain string, Buttons
- * written inline instead of as their own statement, and statements named like
- * OpenUI's own ids (`el_3`).
+ * Not tagged, so they keep OpenUI's `el_N`: Buttons whose first argument is not a
+ * double-quoted string, Buttons written inline instead of as their own statement,
+ * statements named like OpenUI's own ids (`el_3`), and statements that can render
+ * more than once (used inside @Each, or from more than one place), because
+ * the id must not depend on how many copies the data produces.
  */
 
 import { randomInt } from "node:crypto";
@@ -27,7 +30,7 @@ const START = "⁣";
 const END = "⁤";
 const ZERO = "​";
 const ONE = "‌";
-const NONCE_BITS = 16;
+const NONCE_BITS = 32;
 const INDEX_BITS = 12;
 const LABEL_LIMIT = 75; // Slack's, and the one OpenUI applies to a button label
 
@@ -35,21 +38,24 @@ const bits = (n: number, width: number) => n.toString(2).padStart(width, "0").re
 const unbits = (s: string) => parseInt(s.replace(new RegExp(ZERO, "g"), "0").replace(new RegExp(ONE, "g"), "1"), 2);
 const MARKERS = new RegExp(`[${START}${END}]`, "g");
 
-/** Removes the tag marker characters from every string in a value (state, form values). */
-export function stripMarkers<T>(value: T): T {
-  if (typeof value === "string") return value.replace(MARKERS, "") as T;
-  if (Array.isArray(value)) return value.map(stripMarkers) as T;
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, stripMarkers(v)])) as T;
-  return value;
-}
-
 const BUTTON_STATEMENT = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Button\(\s*"/;
 const GENERATED_ID = /^el_\d+$/;
 
-/** Offsets where each top-level statement starts: a line outside any string, bracket or comment. */
-function statementStarts(source: string): number[] {
+type Use = { statement: number; inEach: boolean; branches: Map<number, "then" | "else"> };
+type Scan = { starts: number[]; refs: Map<string, Use[]> };
+
+/**
+ * Where each top-level statement starts (a line outside any string, bracket or
+ * comment), and every place a name is used: which statement it is in and
+ * whether it sits inside an `@Each(...)` call and which branch of which ternary
+ * it is in (two uses in different branches of one ternary never show together).
+ */
+function scan(source: string): Scan {
   const starts: number[] = [];
-  let depth = 0;
+  const refs: Scan["refs"] = new Map();
+  type Frame = { each: boolean; open: { id: number; branch: "then" | "else" }[] };
+  const stack: Frame[] = [{ each: false, open: [] }]; // stack[0] is the statement itself
+  let ternaries = 0;
   let quote = "";
   let lineStart = true;
   for (let i = 0; i < source.length; i++) {
@@ -64,14 +70,50 @@ function statementStarts(source: string): number[] {
       while (i + 1 < source.length && source[i + 1] !== "\n") i++;
       continue;
     }
-    if (lineStart && depth === 0 && !/\s/.test(c)) starts.push(i);
+    const isStart = lineStart && stack.length === 1 && !/\s/.test(c);
+    if (isStart) {
+      starts.push(i);
+      stack[0]!.open = [];
+    }
     lineStart = false;
     if (c === '"' || c === "'") quote = c;
-    else if (c === "(" || c === "[" || c === "{") depth++;
-    else if (c === ")" || c === "]" || c === "}") depth = Math.max(0, depth - 1);
+    else if (c === "(" || c === "[" || c === "{") {
+      const each = c === "(" && /@Each\s*$/.test(source.slice(Math.max(0, i - 12), i));
+      stack.push({ each, open: [] });
+    } else if (c === ")" || c === "]" || c === "}") {
+      if (stack.length > 1) stack.pop();
+    } else if (c === "?") stack[stack.length - 1]!.open.push({ id: ternaries++, branch: "then" });
+    else if (c === ":") {
+      const then = [...stack[stack.length - 1]!.open].reverse().find((t) => t.branch === "then");
+      if (then) then.branch = "else";
+    } else if (c === ",") stack[stack.length - 1]!.open = [];
     else if (c === "\n") lineStart = true;
+    else if (/[A-Za-z_]/.test(c) && !/[A-Za-z0-9_$@.]/.test(source[i - 1] ?? "")) {
+      const word = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(i, i + 80))![0];
+      // The name a statement defines is not a use of it.
+      if (!(isStart && /^\s*=(?!=)/.test(source.slice(i + word.length, i + word.length + 20)))) {
+        const list = refs.get(word) ?? [];
+        const branches = new Map<number, "then" | "else">();
+        for (const f of stack) for (const t of f.open) branches.set(t.id, t.branch);
+        list.push({ statement: starts.length - 1, inEach: stack.some((f) => f.each), branches });
+        refs.set(word, list);
+      }
+      i += word.length - 1;
+    }
   }
-  return starts;
+  return { starts, refs };
+}
+
+/** True when a statement can render more than once, or from several places: how many copies show depends on the data. */
+function repeated(name: string, names: Map<number, string>, refs: Scan["refs"], seen = new Set<string>()): boolean {
+  const uses = refs.get(name) ?? [];
+  if (uses.some((u) => u.inEach)) return true;
+  const exclusive = (a: Use, b: Use) => [...a.branches].some(([id, branch]) => b.branches.get(id) !== undefined && b.branches.get(id) !== branch);
+  for (let i = 0; i < uses.length; i++) for (let j = i + 1; j < uses.length; j++) if (!exclusive(uses[i]!, uses[j]!)) return true;
+  const use = uses[0];
+  if (!use || seen.has(name)) return false;
+  const parent = names.get(use.statement);
+  return parent ? repeated(parent, names, refs, seen.add(name)) : false;
 }
 
 /** The text of a double-quoted literal starting at `open` (the quote), when it is the whole argument. */
@@ -93,13 +135,22 @@ function wholeLiteral(source: string, open: number): { text: string; end: number
 export type Tagged = { source: string; nonce: number; buttons: { name: string; label: string }[] };
 
 /** The source with a tag in every `name = Button("...", ...` statement. Marker characters in the source are removed first. */
-export function tagButtons(original: string, nonce = randomInt(1 << NONCE_BITS)): Tagged {
+export function tagButtons(original: string, nonce = randomInt(2 ** NONCE_BITS)): Tagged {
   const source = original.replace(MARKERS, "");
   const buttons: Tagged["buttons"] = [];
   const inserts: { at: number; tag: string }[] = [];
-  for (const start of statementStarts(source)) {
+  const { starts, refs } = scan(source);
+  const names = new Map<number, string>();
+  starts.forEach((start, i) => {
+    const def = /^([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)/.exec(source.slice(start, start + 100));
+    if (def) names.set(i, def[1]!);
+  });
+  for (const start of starts) {
     const m = BUTTON_STATEMENT.exec(source.slice(start, start + 200));
     if (!m || buttons.length >= 1 << INDEX_BITS || GENERATED_ID.test(m[1]!)) continue;
+    // Whether a Button is tagged must not depend on the data, so a statement that can show up
+    // more than once (inside @Each, or used from several places) is never tagged.
+    if (repeated(m[1]!, names, refs)) continue;
     const open = start + m[0].length - 1;
     const lit = wholeLiteral(source, open);
     if (!lit) continue;
@@ -130,8 +181,10 @@ export function untagRender<T extends { output: unknown; actionMap?: Record<stri
       // A tag counts only at the very start of the text.
       const m = new RegExp(`^${tagRe.source}`).exec(text);
       const button = m && tagged.buttons[unbits(m[1]!)];
+      // Marker characters never belong in a button label (this is the only place they are removed).
+      out.text = { ...o.text, text: strip(text).replace(MARKERS, "") };
       if (button) {
-        const clipped = strip(text);
+        const clipped = strip(text).replace(MARKERS, "");
         // The tag took room in the label; give it back (the label is the whole literal).
         const full = button.label.slice(0, LABEL_LIMIT);
         if (clipped.length < full.length && full.startsWith(clipped)) out.text = { ...o.text, text: full };

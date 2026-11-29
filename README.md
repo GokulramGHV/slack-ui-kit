@@ -162,12 +162,18 @@ ternary such as `$phase == "ready" ? Actions([merge, hold]) : Actions([hold])`,
 so `byId` rules and lock ids match whichever branch rendered. (OpenUI itself
 loses the name there; the kit tags the label invisibly, with a number chosen
 anew for each render, and restores the name afterwards. The label shows in full.)
-Limits: this covers Buttons written as their own statement whose first argument
-is a plain string; other controls reached through an expression still get
-`el_N`. A statement named like `el_3` is never tagged. A Button that is
-rendered more than once (inside `@Each`) keeps `el_N` ids on every copy, so a
-`byId` rule or lock id does not apply to repeated controls: use `buttons` or
-`default` rules for those. Pressing a button costs one extra render, to find
+Which Buttons keep their name through an expression is fixed by the template,
+never by the data. Only a Button that is its own statement, with a
+double-quoted string as its label, and that is used from one place (or from
+different branches of one ternary), keeps its name. These get `el_N` instead:
+single-quoted or non-string labels, Buttons written inline, a statement named
+like `el_3`, a Button used inside `@Each` (even through another statement), and
+a statement used from more than one place at once (two separate ternaries, or
+twice in a list). So a `byId` rule or lock id does not apply to repeated
+controls: use `buttons` or `default` rules for those. Other controls (inputs,
+forms) reached through an expression also still get `el_N`. Marker characters
+(U+2063, U+2064) are removed from the template and from every button label,
+never from the saved state. Pressing a button costs one extra render, to find
 its OpenUI id.
 
 Buttons inside Card and DataTable get ids like `el_3`. Their descriptions tell

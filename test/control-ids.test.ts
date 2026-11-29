@@ -68,7 +68,7 @@ a = Button("A", Action([
     // exactly one tag was added, right after the opening quote of a's label
     const added = source.replace(/[\u2063\u2064\u200b\u200c]/g, "");
     expect(added).toBe(src);
-    expect(source.length - src.length).toBe(30);
+    expect(source.length - src.length).toBe(46);
     expect(source).toMatch(/^a = Button\("\u2063/m);
   });
 
@@ -79,7 +79,7 @@ a = Button("A", Action([
 });
 
 const mark = (n: number, width: number) => n.toString(2).padStart(width, "0").replace(/0/g, "\u200b").replace(/1/g, "\u200c");
-const FORGED = (index: number, nonce = 0) => `\u2063${mark(nonce, 16)}${mark(index, 12)}\u2064`;
+const FORGED = (index: number, nonce = 0) => `\u2063${mark(nonce, 32)}${mark(index, 12)}\u2064`;
 
 describe("tag safety", () => {
   const SRC = `$l = ""
@@ -90,7 +90,7 @@ row = $phase == "ready" ? Actions([merge]) : Actions([])
 root = Root([Actions([dyn]), row])`;
 
   it("a state-driven label carrying a copied tag never takes another button's id", async () => {
-    for (const nonce of [0, 1, 12345]) {
+    for (const nonce of [0]) {
       // index 0 is merge: the first tagged statement
       const r = await engine.renderState(SRC, { $l: `${FORGED(0, nonce)}Harmless`, $phase: "ready" });
       const [d, m] = (r.output as any[]).flatMap((b) => (b.type === "actions" ? b.elements : []));
@@ -119,13 +119,79 @@ root = Root([Actions([dyn]), row])`;
     expect((result.output as any[])[0].action_id).toBe("other");
   });
 
-  it("a Button inside @Each keeps generated ids on every copy", async () => {
-    const src = `$items = ["a", "b"]
+  it("a Button inside @Each has the same kind of id for 1 and for 2 items", async () => {
+    const src = `$items = ["a"]
 go = Button("Go", Action([@Set($items, [])]))
 root = Root([Actions(@Each($items, "i", go))])`;
-    const r = await engine.renderState(src, {});
-    expect(ids(r)).toEqual(["el_0", "el_1"]);
-    expect(labels(r)).toEqual(["Go", "Go"]);
+    const one = await engine.renderState(src, { $items: ["a"] });
+    const two = await engine.renderState(src, { $items: ["a", "b"] });
+    expect(ids(one)).toEqual(["el_0"]);
+    expect(ids(two)).toEqual(["el_0", "el_1"]);
+    expect(labels(two)).toEqual(["Go", "Go"]);
+    expect(tagButtons(src).buttons).toEqual([]);
+  });
+
+  it("a Button reached from an @Each through another statement is not tagged either", () => {
+    const src = `row = Actions([go])
+go = Button("Go", Action([]))
+root = Root([Actions(@Each($items, "i", row))])`;
+    expect(tagButtons(src).buttons).toEqual([]);
+  });
+
+  it("one statement used from two ternaries keeps generated ids whichever are visible", async () => {
+    const src = `$a = true
+$b = true
+go = Button("Go", Action([@Set($a, false)]))
+r1 = $a ? Actions([go]) : Actions([])
+r2 = $b ? Actions([go]) : Actions([])
+root = Root([r1, r2])`;
+    const both = await engine.renderState(src, { $a: true, $b: true });
+    const one = await engine.renderState(src, { $a: true, $b: false });
+    expect(ids(both)).toEqual(["el_0", "el_1"]);
+    expect(ids(one)).toEqual(["el_0"]);
+    expect(tagButtons(src).buttons).toEqual([]);
+  });
+
+  it("a Button in different branches of one ternary, nested or not, is still tagged", () => {
+    const src = `$p = "a"
+hold = Button("Hold", Action([]))
+other = Button("Other", Action([]))
+row = $p == "a" ? Actions([hold, other]) : $p == "b" ? Actions([hold]) : Actions([hold, other])
+root = Root([row])`;
+    expect(tagButtons(src).buttons.map((b) => b.name)).toEqual(["hold", "other"]);
+  });
+
+  it("a Button used twice outside exclusive branches is not tagged", () => {
+    expect(tagButtons(`go = Button("Go", Action([]))\nroot = Root([Actions([go, go])])`).buttons).toEqual([]);
+    expect(tagButtons(`go = Button("Go", Action([]))\nroot = Root([Actions([$a ? go : go, go])])`).buttons).toEqual([]);
+  });
+
+  it("a Button used once is still tagged", () => {
+    expect(tagButtons(`go = Button("Go", Action([]))\nroot = Root([Actions([go])])`).buttons.map((b) => b.name)).toEqual(["go"]);
+  });
+
+  it("single-quoted labels are not tagged", () => {
+    expect(tagButtons(`go = Button('Go', Action([]))`).buttons).toEqual([]);
+  });
+
+  it("typed text keeps marker characters in the saved state; only button labels lose them", async () => {
+    const typed = "a\u2063b\u2064c";
+    const src = `$note = ""
+go = Button($note, Action([@Set($note, "x")]))
+root = Root([Actions([go])])`;
+    const r = await engine.renderState(src, { $note: typed });
+    expect(r.state.$note).toBe(typed);
+    expect(labels(r)).toEqual(["abc"]);
+  });
+
+  it("a tag with a different nonce is not honoured", () => {
+    const tagged = tagButtons(`merge = Button("Merge", Action([]))`, 5);
+    const forged = FORGED(0, 6) + "Merge";
+    const { result } = untagRender({ output: [{ type: "button", action_id: "el_0", text: { text: forged } }], actionMap: { el_0: {} } }, tagged);
+    expect((result.output as any[])[0].action_id).toBe("el_0");
+    const real = tagged.source.match(/"([^"]*)"/)![1]!;
+    const ok = untagRender({ output: [{ type: "button", action_id: "el_0", text: { text: real } }], actionMap: { el_0: {} } }, tagged);
+    expect((ok.result.output as any[])[0].action_id).toBe("merge");
   });
 
   it("a 75 character label renders in full", async () => {

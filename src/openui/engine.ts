@@ -5,7 +5,7 @@ import type { SlackBlock, SlackTools } from "@openuidev/channels/slack";
 import { notificationText, OPENUI_DEFAULT_TEXT } from "../fallback.js";
 import { decodePlainText, sanitize } from "../sanitize.js";
 import type { SlackLibrary } from "./library.js";
-import { stripMarkers, tagButtons, untagRender } from "./control-ids.js";
+import { tagButtons, untagRender } from "./control-ids.js";
 import { CardPlacementError, checkLimits, placementChecker } from "./placement.js";
 
 export type Render = RenderResult<SlackBlock[]>;
@@ -41,7 +41,7 @@ export function createCardEngine(
   // Buttons keep their statement name as action id whichever branch of a ternary renders them (see control-ids.ts).
   const render = async (source: string, state: State | undefined) => {
     const tagged = tagButtons(source);
-    const { result, ids } = untagRender(await raw.renderState(tagged.source, stripMarkers(state)), tagged);
+    const { result, ids } = untagRender(await raw.renderState(tagged.source, state), tagged);
     return { tagged, ids, result };
   };
   return {
@@ -53,12 +53,12 @@ export function createCardEngine(
     applyInteraction: async (source, state, interaction) => {
       const { tagged, ids } = await render(source, state);
       const actionId = interaction.actionId === undefined ? undefined : (ids[interaction.actionId] ?? interaction.actionId);
-      const next = await raw.applyInteraction(tagged.source, stripMarkers(state), stripMarkers({ ...interaction, actionId }));
+      const next = await raw.applyInteraction(tagged.source, state, { ...interaction, actionId });
       return clean(untagRender(next, tagged).result);
     },
     submitForm: async (source, state, formId, patch) => {
       const tagged = tagButtons(source);
-      return clean(untagRender(await raw.submitForm(tagged.source, stripMarkers(state), formId, stripMarkers(patch)), tagged).result);
+      return clean(untagRender(await raw.submitForm(tagged.source, state, formId, patch), tagged).result);
     },
   };
 }
