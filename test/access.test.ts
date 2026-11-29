@@ -125,3 +125,57 @@ describe("stateUser guards", () => {
     expect(refusalText(bad, "U1", {})).toBe("Nobody can do this yet.");
   });
 });
+
+describe("stateUsers rule", () => {
+  const rule = { stateUsers: "people" };
+  const state = { $people: ["U2ABC", "U3ABC"] };
+
+  it("allows the listed users only, with or without the dollar sign", async () => {
+    expect(await isAllowed(rule, "U2ABC", "U1", undefined, state)).toBe(true);
+    expect(await isAllowed({ stateUsers: "$people" }, "U3ABC", "U1", undefined, state)).toBe(true);
+    expect(await isAllowed(rule, "U4ABC", "U1", undefined, state)).toBe(false);
+    expect(await isAllowed(rule, "U1", "U1", undefined, state)).toBe(false); // not even the owner
+  });
+
+  it("ignores junk entries", async () => {
+    const junk = { $people: ["U2ABC", "", "u2abc", 5, null, "<@U9ABC>", { id: "U8ABC" }, "UZZZ", "U1"] };
+    expect(await isAllowed(rule, "U2ABC", "U9", undefined, junk)).toBe(true);
+    expect(await isAllowed(rule, "U9ABC", "U9", undefined, junk)).toBe(false);
+    expect(await isAllowed(rule, "", "U9", undefined, junk)).toBe(false);
+    expect(refusalText(rule, "U9", junk)).toBe("Only <@U2ABC> or <@UZZZ> can do this.");
+  });
+
+  it("denies everyone when the list has more than 100 entries, allows exactly 100", async () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `U${String(i).padStart(4, "0")}A`);
+    expect(await isAllowed(rule, "U0000A", "U1", undefined, { $people: ids(101) })).toBe(false);
+    expect(refusalText(rule, "U1", { $people: ids(101) })).toBe("Nobody can do this yet.");
+    expect(await isAllowed(rule, "U0000A", "U1", undefined, { $people: ids(100) })).toBe(true);
+  });
+
+  it("denies everyone on an empty, missing or non-array value", async () => {
+    for (const st of [{ $people: [] }, {}, undefined, { $people: "U2ABC" }, { $people: { 0: "U2ABC" } }]) {
+      expect(await isAllowed(rule, "U2ABC", "U1", undefined, st as any)).toBe(false);
+      expect(refusalText(rule, "U1", st as any)).toBe("Nobody can do this yet.");
+    }
+    const bad = { stateUsers: 5 } as any;
+    expect(await isAllowed(bad, "U1", "U1", undefined, { $5: ["U1"] })).toBe(false);
+    expect(refusalText(bad, "U1", {})).toBe("Nobody can do this yet.");
+  });
+
+  it("is honoured only on trusted cards, from any slot", () => {
+    for (const access of [{ default: rule }, { buttons: rule }, { inputs: rule }, { forms: rule }, { feedback: rule }, { byId: { x: rule } }] as Access[]) {
+      expect(ruleFor(card(access), { id: "x", kind: "button" })).not.toEqual(rule);
+    }
+    expect(ruleFor(card({ feedback: rule }), { id: "x", kind: "feedback" })).toEqual({ users: [] });
+    expect(ruleFor(card({ buttons: rule }, true), { id: "x", kind: "button" })).toEqual(rule);
+    expect(ruleFor(card({ byId: { x: rule } }, true), { id: "x", kind: "button" })).toEqual(rule);
+  });
+
+  it("refusal text: up to 5 names, more than 5 a generic line", () => {
+    const some = (n: number) => ({ $people: ["UAAA", "UBBB", "UCCC", "UDDD", "UEEE", "UFFF"].slice(0, n) });
+    expect(refusalText(rule, "U1", some(1))).toBe("Only <@UAAA> can do this.");
+    expect(refusalText(rule, "U1", some(3))).toBe("Only <@UAAA>, <@UBBB> or <@UCCC> can do this.");
+    expect(refusalText(rule, "U1", some(5))).toBe("Only <@UAAA>, <@UBBB>, <@UCCC>, <@UDDD> or <@UEEE> can do this.");
+    expect(refusalText(rule, "U1", some(6))).toBe("Only the people listed on this card can do this.");
+  });
+});

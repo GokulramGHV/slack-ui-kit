@@ -8,8 +8,10 @@ export type FormSpec = RenderResult<unknown>["forms"][string];
  * Who may use a control. `stateUser` names a key in the card's state ($state
  * variable, with or without the dollar sign); only the Slack user whose id is
  * that value may act, and nobody may when it is missing or not a user id.
+ * `stateUsers` is the same for a list: the state value is an array of user ids
+ * (junk entries ignored, more than 100 entries means nobody).
  */
-export type Rule = "owner" | "anyone" | { group: string } | { users: string[] } | { stateUser: string };
+export type Rule = "owner" | "anyone" | { group: string } | { users: string[] } | { stateUser: string } | { stateUsers: string };
 
 /** What kind of control a click came from. Read from the render, never from names Claude picks. */
 export type ControlKind = "button" | "input" | "feedback" | "form";

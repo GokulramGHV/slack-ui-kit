@@ -87,7 +87,7 @@ On a model-written card, control names are whatever the model wrote. So rules
 go by **kind of control**, never by name:
 
 ```ts
-type Rule = "owner" | "anyone" | { group: "S0123" } | { users: ["U1", "U2"] } | { stateUser: "assignee" };
+type Rule = "owner" | "anyone" | { group: "S0123" } | { users: ["U1", "U2"] } | { stateUser: "assignee" } | { stateUsers: "people" };
 
 access: {
   default?: Rule,      // missing: "owner"
@@ -119,6 +119,17 @@ access: {
   honoured only on `trusted` cards; on any other card a `stateUser` rule denies
   everyone. Set it with
   `postCard(..., { state: { assignee: "U123" } })`.
+- `{ stateUsers: "people" }` is `stateUser` for a list: the `$state` variable
+  (with or without the `$`) holds an array of Slack user ids, and anyone in it
+  may act. Entries that do not look like a user id are ignored; more than 100
+  entries means nobody (fail closed), and so does an empty or missing array.
+  Same trust rules as `stateUser`: checked against the state saved before the
+  click, trusted cards only (on any other card it denies everyone), and do not
+  bind the variable to an input the card's own controls can change. The refusal
+  note names up to 5 people ("Only <@U1>, <@U2> or <@U3> can do this."), says
+  "Only the people listed on this card can do this." for more, and "Nobody can
+  do this yet." for none. Set it with
+  `postCard(..., { state: { people: ["U1", "U2"] } })`.
 - A refused click gets a private note ("Only <@U123> can do this."). A refused
   input change also redraws the card, which undoes the tick on the clicker's
   screen.
@@ -144,6 +155,14 @@ submit locks.
 - **One press locks the whole card.** On a DataTable or Carousel, pressing a
   row's button locks every row. Use `lock: "never"` for cards meant for
   repeated presses.
+
+A Button written as its own statement (`merge = Button("Merge", ...)`) has its
+statement name as action id (`merge`) even when it is only reached through a
+ternary such as `$phase == "ready" ? Actions([merge, hold]) : Actions([hold])`,
+so `byId` rules and lock ids match whichever branch rendered. (OpenUI itself
+loses the name there; the kit tags the label invisibly before rendering and
+restores the name afterwards. This covers Buttons whose first argument is a
+plain string; other controls reached through an expression still get `el_N`.)
 
 Buttons inside Card and DataTable get ids like `el_3`. Their descriptions tell
 the model to `@Set` a `$variable` naming the row or card, so the event's

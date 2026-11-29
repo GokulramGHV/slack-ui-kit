@@ -5,6 +5,7 @@ import type { SlackBlock, SlackTools } from "@openuidev/channels/slack";
 import { notificationText, OPENUI_DEFAULT_TEXT } from "../fallback.js";
 import { decodePlainText, sanitize } from "../sanitize.js";
 import type { SlackLibrary } from "./library.js";
+import { tagButtons, untagRender } from "./control-ids.js";
 import { CardPlacementError, checkLimits, placementChecker } from "./placement.js";
 
 export type Render = RenderResult<SlackBlock[]>;
@@ -37,13 +38,26 @@ export function createCardEngine(
     const text = r.text && r.text !== OPENUI_DEFAULT_TEXT ? r.text : fallbackText();
     return { ...r, output, text };
   };
+  // Buttons keep their statement name as action id whichever branch of a ternary renders them (see control-ids.ts).
+  const render = async (source: string, state: State | undefined) => {
+    const tagged = tagButtons(source);
+    const { result, ids } = untagRender(await raw.renderState(tagged.source, state), tagged.names);
+    return { tagged, result, ids };
+  };
   return {
     renderState: async (source, state) => {
       const issues = misplaced?.(source) ?? [];
       if (issues.length) throw new CardPlacementError(issues);
-      return clean(await raw.renderState(source, state));
+      return clean((await render(source, state)).result);
     },
-    applyInteraction: async (source, state, interaction) => clean(await raw.applyInteraction(source, state, interaction)),
-    submitForm: async (source, state, formId, patch) => clean(await raw.submitForm(source, state, formId, patch)),
+    applyInteraction: async (source, state, interaction) => {
+      const { tagged, ids } = await render(source, state);
+      const actionId = interaction.actionId === undefined ? undefined : (ids[interaction.actionId] ?? interaction.actionId);
+      return clean(untagRender(await raw.applyInteraction(tagged.source, state, { ...interaction, actionId }), tagged.names).result);
+    },
+    submitForm: async (source, state, formId, patch) => {
+      const tagged = tagButtons(source);
+      return clean(untagRender(await raw.submitForm(tagged.source, state, formId, patch), tagged.names).result);
+    },
   };
 }
