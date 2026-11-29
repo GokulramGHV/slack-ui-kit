@@ -156,25 +156,28 @@ submit locks.
   row's button locks every row. Use `lock: "never"` for cards meant for
   repeated presses.
 
-A Button written as its own statement (`merge = Button("Merge", ...)`) has its
-statement name as action id (`merge`) even when it is only reached through a
-ternary such as `$phase == "ready" ? Actions([merge, hold]) : Actions([hold])`,
-so `byId` rules and lock ids match whichever branch rendered. (OpenUI itself
-loses the name there; the kit tags the label invisibly, with a number chosen
-anew for each render, and restores the name afterwards. The label shows in full.)
-Which Buttons keep their name through an expression is fixed by the template,
-never by the data. Only a Button that is its own statement, with a
-double-quoted string as its label, and that is used from one place (or from
-different branches of one ternary), keeps its name. These get `el_N` instead:
-single-quoted or non-string labels, Buttons written inline, a statement named
-like `el_3`, a Button used inside `@Each` (even through another statement), and
-a statement used from more than one place at once (two separate ternaries, or
+A Button or a Form written as its own statement (`merge = Button("Merge", ...)`,
+`hold = Form("Hold", ...)`) has its statement name as id (`merge`, `form:hold`)
+even when it is only reached through a ternary such as
+`$phase == "ready" ? Actions([merge, hold]) : Actions([hold])`, so `byId` rules
+and lock ids match whichever branch rendered. (OpenUI itself loses the name
+there; the kit tags the label or title invisibly, with a number chosen anew for
+each render, and restores the name afterwards. The label shows in full, and the
+form's `forms` entry and modal title are renamed and cleaned the same way.)
+Which controls keep their name through an expression is fixed by the template,
+never by the data. Only a Button or Form that is its own statement, with a
+double-quoted string as its label or title, and that is used from one place (or
+from different branches of one ternary), keeps its name. These get generated
+ids (`el_N` for a Button, `form:form_N` for a Form) instead: single-quoted or
+non-string labels, controls written inline, a statement named like `el_3` or
+`form_3`, a control used inside `@Each` (even through another statement), and a
+statement used from more than one place at once (two separate ternaries, or
 twice in a list). So a `byId` rule or lock id does not apply to repeated
-controls: use `buttons` or `default` rules for those. Other controls (inputs,
-forms) reached through an expression also still get `el_N`. Marker characters
-(U+2063, U+2064) are removed from the template and from every button label,
-never from the saved state. Pressing a button costs one extra render, to find
-its OpenUI id.
+controls: use `buttons`, `forms` or `default` rules for those. Other controls
+(inputs) reached through an expression also still get `el_N`. Marker characters
+(U+2063, U+2064) are removed from the template and from every button label and
+form title, never from the saved state. Pressing a button costs one extra
+render, to find its OpenUI id, and so does submitting a form.
 
 Buttons inside Card and DataTable get ids like `el_3`. Their descriptions tell
 the model to `@Set` a `$variable` naming the row or card, so the event's

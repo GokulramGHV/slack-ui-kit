@@ -1,14 +1,16 @@
 /**
- * Keeps a Button's statement name as its action id when the Button is reached
+ * Keeps a Button's or Form's statement name as its id when it is reached
  * through an expression such as a ternary.
  *
  * OpenUI names a control after its statement (`merge = Button(...)` gives the
- * action id "merge") only when the statement is reached directly. Inside an
+ * action id "merge", `hold = Form(...)` gives "form:hold") only when the
+ * statement is reached directly. Inside an
  * expression (`$phase == "ready" ? Actions([merge, hold]) : Actions([hold])`) the
  * name is lost and the id becomes `el_N`, which depends on which branch
- * rendered. So before rendering, each top-level `name = Button("label", ...)`
- * gets an invisible tag at the start of its label, and after rendering the tag
- * is read back, the action id is set to the name, and the tag is removed.
+ * rendered. So before rendering, each top-level `name = Button("label", ...)` or
+ * `name = Form("title", ...)` gets an invisible tag at the start of its label or title, and after rendering the tag
+ * is read back, the action id is set to the name (a Form's `forms` entry is
+ * renamed too), and the tag is removed.
  *
  * The tag carries a random 32-bit number chosen for each render, and the marker
  * characters are stripped from the template first and from every button label
@@ -38,8 +40,10 @@ const bits = (n: number, width: number) => n.toString(2).padStart(width, "0").re
 const unbits = (s: string) => parseInt(s.replace(new RegExp(ZERO, "g"), "0").replace(new RegExp(ONE, "g"), "1"), 2);
 const MARKERS = new RegExp(`[${START}${END}]`, "g");
 
-const BUTTON_STATEMENT = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Button\(\s*"/;
-const GENERATED_ID = /^el_\d+$/;
+const CONTROL_STATEMENT = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(Button|Form)\(\s*"/;
+const GENERATED_ID = /^(el|form)_\d+$/;
+const GENERATED_BUTTON = /^el_\d+$/;
+const GENERATED_FORM = /^form_\d+$/;
 
 type Use = { statement: number; inEach: boolean; branches: Map<number, "then" | "else"> };
 type Scan = { starts: number[]; refs: Map<string, Use[]> };
@@ -132,9 +136,9 @@ function wholeLiteral(source: string, open: number): { text: string; end: number
   return undefined;
 }
 
-export type Tagged = { source: string; nonce: number; buttons: { name: string; label: string }[] };
+export type Tagged = { source: string; nonce: number; buttons: { name: string; label: string; kind?: "button" | "form" }[] };
 
-/** The source with a tag in every `name = Button("...", ...` statement. Marker characters in the source are removed first. */
+/** The source with a tag in every `name = Button("...", ...` and `name = Form("...", ...` statement. Marker characters in the source are removed first. */
 export function tagButtons(original: string, nonce = randomInt(2 ** NONCE_BITS)): Tagged {
   const source = original.replace(MARKERS, "");
   const buttons: Tagged["buttons"] = [];
@@ -146,16 +150,16 @@ export function tagButtons(original: string, nonce = randomInt(2 ** NONCE_BITS))
     if (def) names.set(i, def[1]!);
   });
   for (const start of starts) {
-    const m = BUTTON_STATEMENT.exec(source.slice(start, start + 200));
+    const m = CONTROL_STATEMENT.exec(source.slice(start, start + 200));
     if (!m || buttons.length >= 1 << INDEX_BITS || GENERATED_ID.test(m[1]!)) continue;
-    // Whether a Button is tagged must not depend on the data, so a statement that can show up
+    // Whether a control is tagged must not depend on the data, so a statement that can show up
     // more than once (inside @Each, or used from several places) is never tagged.
     if (repeated(m[1]!, names, refs)) continue;
     const open = start + m[0].length - 1;
     const lit = wholeLiteral(source, open);
     if (!lit) continue;
     inserts.push({ at: open + 1, tag: START + bits(nonce, NONCE_BITS) + bits(buttons.length, INDEX_BITS) + END });
-    buttons.push({ name: m[1]!, label: lit.text });
+    buttons.push({ name: m[1]!, label: lit.text, kind: m[2] === "Form" ? "form" : "button" });
   }
   let out = source;
   for (const { at, tag } of inserts.reverse()) out = out.slice(0, at) + tag + out.slice(at);
@@ -165,10 +169,10 @@ export function tagButtons(original: string, nonce = randomInt(2 ** NONCE_BITS))
 type Json = Record<string, any>;
 
 /** Removes every tag from the render, and renames the action id of each tagged button to its statement name. */
-export function untagRender<T extends { output: unknown; actionMap?: Record<string, any>; text?: string }>(result: T, tagged: Pick<Tagged, "nonce" | "buttons">): { result: T; ids: Record<string, string> } {
+export function untagRender<T extends { output: unknown; actionMap?: Record<string, any>; forms?: Record<string, any>; text?: string }>(result: T, tagged: Pick<Tagged, "nonce" | "buttons">): { result: T; ids: Record<string, string>; formIds: Record<string, string> } {
   const tagRe = new RegExp(`${START}${bits(tagged.nonce, NONCE_BITS)}([${ZERO}${ONE}]{${INDEX_BITS}})${END}`, "g");
   const strip = (s: string) => s.replace(tagRe, "");
-  const found: { el: Json; inner: string; index: number }[] = [];
+  const found: { el: Json; inner: string; index: number; form: boolean }[] = [];
   const walk = (node: unknown): unknown => {
     if (Array.isArray(node)) return node.map(walk);
     if (typeof node === "string") return strip(node);
@@ -188,20 +192,35 @@ export function untagRender<T extends { output: unknown; actionMap?: Record<stri
         // The tag took room in the label; give it back (the label is the whole literal).
         const full = button.label.slice(0, LABEL_LIMIT);
         if (clipped.length < full.length && full.startsWith(clipped)) out.text = { ...o.text, text: full };
-        if (typeof o.action_id === "string") found.push({ el: out, inner: o.action_id, index: unbits(m[1]!) });
+        const form = button.kind === "form";
+        if (typeof o.action_id === "string" && (!form || o.action_id.startsWith("form:"))) found.push({ el: out, inner: form ? o.action_id.slice(5) : o.action_id, index: unbits(m[1]!), form });
       }
     }
     return out;
   };
   const output = walk(result.output);
   const actionMap = { ...(result.actionMap ?? {}) };
+  const forms: Record<string, any> = {};
+  // Forms keep their saved spec; the tag and marker characters leave the title (the modal's title).
+  const cleanSpec = (spec: any) => (spec && typeof spec === "object" ? { ...(walk(spec) as Json), ...(typeof spec.title === "string" ? { title: strip(spec.title).replace(MARKERS, "") } : {}) } : spec);
+  for (const [id, spec] of Object.entries(result.forms ?? {})) forms[id] = cleanSpec(spec);
   const ids: Record<string, string> = {}; // public name -> id inside OpenUI
+  const formIds: Record<string, string> = {};
   const copies = new Map<number, number>();
   for (const f of found) copies.set(f.index, (copies.get(f.index) ?? 0) + 1);
-  for (const { el, inner, index } of found) {
+  for (const { el, inner, index, form } of found) {
     const name = tagged.buttons[index]!.name;
-    // One tag on several buttons (@Each): no copy is renamed. Only OpenUI's generated ids are renamed, and never onto an id in use.
-    if (copies.get(index) !== 1 || !GENERATED_ID.test(inner) || name in actionMap) continue;
+    // One tag on several controls (@Each): no copy is renamed. Only OpenUI's generated ids are renamed, and never onto an id in use.
+    if (copies.get(index) !== 1 || !(form ? GENERATED_FORM : GENERATED_BUTTON).test(inner) || name in (form ? forms : actionMap)) continue;
+    if (form) {
+      formIds[name] = inner;
+      if (inner in forms) {
+        forms[name] = forms[inner];
+        delete forms[inner];
+      }
+      el.action_id = `form:${name}`;
+      continue;
+    }
     ids[name] = inner;
     if (inner in actionMap) {
       actionMap[name] = actionMap[inner];
@@ -209,5 +228,5 @@ export function untagRender<T extends { output: unknown; actionMap?: Record<stri
     }
     el.action_id = name;
   }
-  return { result: { ...result, output, actionMap, ...(typeof result.text === "string" ? { text: strip(result.text) } : {}) } as T, ids };
+  return { result: { ...result, output, actionMap, ...(result.forms ? { forms } : {}), ...(typeof result.text === "string" ? { text: strip(result.text) } : {}) } as T, ids, formIds };
 }

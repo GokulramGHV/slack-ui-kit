@@ -38,11 +38,11 @@ export function createCardEngine(
     const text = r.text && r.text !== OPENUI_DEFAULT_TEXT ? r.text : fallbackText();
     return { ...r, output, text };
   };
-  // Buttons keep their statement name as action id whichever branch of a ternary renders them (see control-ids.ts).
+  // Buttons and Forms keep their statement name as id whichever branch of a ternary renders them (see control-ids.ts).
   const render = async (source: string, state: State | undefined) => {
     const tagged = tagButtons(source);
-    const { result, ids } = untagRender(await raw.renderState(tagged.source, state), tagged);
-    return { tagged, ids, result };
+    const { result, ids, formIds } = untagRender(await raw.renderState(tagged.source, state), tagged);
+    return { tagged, ids, formIds, result };
   };
   return {
     renderState: async (source, state) => {
@@ -57,8 +57,9 @@ export function createCardEngine(
       return clean(untagRender(next, tagged).result);
     },
     submitForm: async (source, state, formId, patch) => {
-      const tagged = tagButtons(source);
-      return clean(untagRender(await raw.submitForm(tagged.source, state, formId, patch), tagged).result);
+      // The public form id may be a statement name OpenUI lost in a ternary: find its inner id first.
+      const { tagged, formIds } = await render(source, state);
+      return clean(untagRender(await raw.submitForm(tagged.source, state, formIds[formId] ?? formId, patch), tagged).result);
     },
   };
 }
