@@ -404,6 +404,8 @@ returning whether a row changed. `MemoryCardStore` is for tests and simple bots.
 | Actions | `Actions([Button, Form, NumberInput, SearchSelect, ...])` | one row in the order written. A `Form` in the row puts its open-form button there, so a row can be `[Edit details, Cancel, Create]`; the form still opens its modal on click. `NumberInput` and `SearchSelect` get their own input block after the row |
 | NumberInput | `NumberInput(label, $var)` in `Form` or in `Actions([...])` | in `Actions` it is its own input block that saves when the user presses Enter; whole numbers; state holds a number, or null when cleared |
 | SearchSelect | `SearchSelect(name, $var, source, multi?)` in `Actions([...])` | options load as the user types, see below |
+| UserSelect | `UserSelect(name, $var)` in `Form` or in `Actions([...])` | Slack `users_select`; state holds one user id, or "" when nobody is chosen. A value that does not match `^[UW][A-Z0-9]{2,}$` counts as empty, so a required field stays unfilled |
+| MultiUserSelect | `MultiUserSelect(name, $var)` in `Form` or in `Actions([...])` | Slack `multi_users_select`; state holds a list of user ids (invalid ids are dropped) |
 | Carousel | `Carousel([Card...])` | 1 to 10 cards |
 | Container | `Container(title, [blocks], collapsible?, collapsed?, width?)` | up to 10 blocks (more fails the render): Header, Section, Fields, Context, Divider, Image, Markdown, RichText, Table, Tags and an `Actions` row; `width` is `"narrow"`, `"standard"`, `"wide"` or `"full"` (left out when unset) |
 | Layout | `Layout(label, [[Section...]], gridLines?)` | 5 rows of 3 |

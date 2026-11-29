@@ -2,6 +2,7 @@
  * OpenUI components for the newer Slack blocks. Each one calls a plain builder
  * from ./blocks.ts. createSlackKit adds them to the library by default.
  */
+import { USER_ID } from "./ids.js";
 import { defineBlockComponent } from "@openuidev/channels";
 import { library as stock } from "@openuidev/channels/slack";
 import { markReactive } from "@openuidev/lang-core";
@@ -201,6 +202,39 @@ export const Alert = defineBlockComponent({
   render: () => [],
 });
 
+/**
+ * OpenUI's UserSelect and MultiUserSelect, kept as they are in an Actions row (Slack's own picker, no extra input
+ * block), with a valid-id check on what they show, and now also allowed in a Form (shown in the modal).
+ */
+/** A picker's initial value is shown only when it looks like a Slack user id. */
+function cleanPicker(el: any): any {
+  if (el?.type === "users_select" && el.initial_user && !USER_ID.test(String(el.initial_user))) {
+    const { initial_user: _drop, ...rest } = el;
+    return rest;
+  }
+  if (el?.type === "multi_users_select" && el.initial_users) {
+    const ids = el.initial_users.filter((u: unknown) => USER_ID.test(String(u)));
+    const { initial_users: _drop, ...rest } = el;
+    return ids.length ? { ...rest, initial_users: ids } : rest;
+  }
+  return el;
+}
+
+function userPicker(stock: any, multi: boolean) {
+  const description = multi
+    ? `${stock.description} Also works inside a Form: MultiUserSelect("Team", $team). The list holds Slack user ids; ids that do not look like one are ignored.`
+    : `${stock.description} Also works inside a Form: UserSelect("Co-owner", $coOwner). $var holds one Slack user id, or "" while nobody is chosen; a value that does not look like a Slack user id counts as nobody.`;
+  return defineBlockComponent({
+    name: stock.name ?? (multi ? "MultiUserSelect" : "UserSelect"),
+    description,
+    props: stock.props,
+    render: (a: any) => (stock.component(a) as Block[]).map(cleanPicker),
+  });
+}
+
+export const UserSelect = userPicker(S.UserSelect, false);
+export const MultiUserSelect = userPicker(S.MultiUserSelect, true);
+
 /** A notice inside a form: shown before the field at index `before` (or at the end). */
 export type FormNotice = { before: number; text: string; level?: string };
 
@@ -226,6 +260,8 @@ export const Form = defineBlockComponent({
         S.DatePicker.ref,
         S.TimePicker.ref,
         S.DateTimePicker.ref,
+        S.UserSelect.ref,
+        S.MultiUserSelect.ref,
         Alert.ref,
       ]),
     ),
@@ -235,14 +271,25 @@ export const Form = defineBlockComponent({
   render: ({ props, node, ctx }) => {
     const notices: FormNotice[] = [];
     const inputs: unknown[] = [];
+    // A people picker goes through OpenUI's form as a text field (same label and binding), and is turned into the
+    // Slack picker when the modal is built: its target is listed in `userFields` (true: several people).
+    const userFields: Record<string, boolean> = {};
     for (const f of props.fields ?? []) {
-      if ((f as any)?.typeName === "Alert") {
+      const tn = (f as any)?.typeName;
+      if (tn === "UserSelect" || tn === "MultiUserSelect") {
+        const multi = tn === "MultiUserSelect";
+        const p = (f as any).props ?? {};
+        const bound = multi ? p.values : p.value;
+        const target = ctx.bindTarget(bound);
+        if (target) userFields[String(target).replace(/^\$/, "")] = multi;
+        inputs.push({ ...(f as any), typeName: "TextInput", props: { label: p.name, value: bound } });
+      } else if (tn === "Alert") {
         const t = text((f as any).props?.text);
         if (t.trim()) notices.push({ before: inputs.length, text: t, ...(optional((f as any).props?.level) ? { level: text((f as any).props.level) } : {}) });
       } else inputs.push(f);
     }
     const optionalNames = (props.optional ?? []).map((n: unknown) => text(n).replace(/^\$/, "")).filter(Boolean);
-    const extra = { ...(notices.length ? { notices } : {}), ...(optionalNames.length ? { optional: optionalNames } : {}) };
+    const extra = { ...(notices.length ? { notices } : {}), ...(optionalNames.length ? { optional: optionalNames } : {}), ...(Object.keys(userFields).length ? { userFields } : {}) };
     const inner = Object.keys(extra).length ? { ...ctx, registerForm: (id: string, spec: any) => ctx.registerForm(id, { ...spec, ...extra }) } : ctx;
     const { optional: _optional, ...stock } = props;
     return (S.Form as any).component({ props: { ...stock, fields: inputs }, node, ctx: inner });
@@ -391,7 +438,7 @@ const stockActionItems: unknown[] = stockActions.props.shape.items.element.optio
  */
 export const Actions = defineBlockComponent({
   name: "Actions",
-  description: `${stockActions.description} Also NumberInput(label, $var) for a whole number and SearchSelect(name, $var, source, multi?) for a long list searched as the user types. A Form may sit in the row: its button opens the form.`,
+  description: `${stockActions.description} Also NumberInput(label, $var) for a whole number, SearchSelect(name, $var, source, multi?) for a long list searched as the user types. A Form may sit in the row: its button opens the form.`,
   props: z.object({ items: z.array(z.union([...stockActionItems, NumberInput.ref, SearchSelect.ref, Form.ref] as any)) }),
   render: ({ props, node, ctx }) => {
     const items = ((props as any).items ?? []).slice(0, 25);
@@ -408,8 +455,8 @@ export const Actions = defineBlockComponent({
         }
       } else {
         for (const b of stockActions.component({ props: { ...props, items: [n] }, node, ctx }) as Block[]) {
-          if (b.type === "actions") row.push(...(b.elements ?? []));
-          else inputs.push(b);
+          if (b.type === "actions") row.push(...(b.elements ?? []).map(cleanPicker));
+          else inputs.push(b.type === "input" && (b as any).element ? ({ ...b, element: cleanPicker((b as any).element) } as Block) : b);
         }
       }
     }
@@ -454,7 +501,7 @@ export const KIT_COMPONENTS: ComponentChanges = {
     Alert,
     SearchSelect,
   ],
-  override: [Table, Form, Option, Radio, Checkboxes, NumberInput, Actions],
+  override: [Table, Form, Option, Radio, Checkboxes, NumberInput, Actions, UserSelect, MultiUserSelect],
 };
 
 /** A change entry's component name: either a component, or { component, slots }. */

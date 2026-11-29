@@ -1,4 +1,5 @@
-import { inputValue, viewValues } from "@openuidev/channels/slack";
+import { inputValue, viewValues as openuiViewValues } from "@openuidev/channels/slack";
+import { USER_ID } from "./ids.js";
 import { isAllowed, refusalText, ruleFor, type GroupResolver } from "./access.js";
 import type { CardRecord, ControlKind, Rule } from "./types.js";
 
@@ -66,6 +67,10 @@ export async function decide(click: Click, card: CardRecord, ctx: DecideContext 
  */
 export function elementValue(action: any): unknown {
   switch (action?.type) {
+    case "users_select":
+      return USER_ID.test(String(action.selected_user ?? "")) ? action.selected_user : "";
+    case "multi_users_select":
+      return (action.selected_users ?? []).filter((u: unknown) => USER_ID.test(String(u)));
     case "number_input": {
       const v = action.value;
       if (v === "" || v == null) return null;
@@ -81,6 +86,23 @@ export function elementValue(action: any): unknown {
     default:
       return inputValue(action);
   }
+}
+
+/**
+ * Values of a submitted modal's fields: OpenUI's, plus people pickers. A picker's value must look like a Slack
+ * user id (a list of them for the multi picker), or the field counts as empty ("" or []).
+ */
+export function viewValues(view: any): Record<string, unknown> {
+  const patch: Record<string, unknown> = openuiViewValues(view);
+  const state = view?.state?.values ?? {};
+  for (const blockId of Object.keys(state)) {
+    for (const actionId of Object.keys(state[blockId])) {
+      const el = state[blockId][actionId];
+      if (el?.type === "users_select") patch[actionId] = USER_ID.test(String(el.selected_user ?? "")) ? el.selected_user : "";
+      else if (el?.type === "multi_users_select") patch[actionId] = (el.selected_users ?? []).filter((u: unknown) => USER_ID.test(String(u)));
+    }
+  }
+  return patch;
 }
 
 /** Shown text of the options an input element has chosen. Undefined when it has none. */
