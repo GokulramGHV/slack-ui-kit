@@ -208,6 +208,10 @@ export const Alert = defineBlockComponent({
  */
 /** A picker's initial value is shown only when it looks like a Slack user id. */
 function cleanPicker(el: any): any {
+  // Slack allows 150 characters in a placeholder; OpenUI keeps the whole name.
+  if ((el?.type === "users_select" || el?.type === "multi_users_select") && typeof el.placeholder?.text === "string" && el.placeholder.text.length > 150) {
+    el = { ...el, placeholder: { ...el.placeholder, text: el.placeholder.text.slice(0, 150) } };
+  }
   if (el?.type === "users_select" && el.initial_user && !USER_ID.test(String(el.initial_user))) {
     const { initial_user: _drop, ...rest } = el;
     return rest;

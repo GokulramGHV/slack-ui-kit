@@ -181,3 +181,21 @@ describe("UserSelect inside a Form", () => {
     expect(view.blocks[1].element.initial_users).toEqual(["U03DEF"]);
   });
 });
+
+describe("long picker names", () => {
+  it("are cut to Slack's 150 characters in an Actions row, single and multi", async () => {
+    const { kit } = setup();
+    const long = "N".repeat(200);
+    const r = await kit.render(`$a = ""
+$b = []
+root = Root([Actions([UserSelect("${long}", $a), MultiUserSelect("${long}", $b)])])`);
+    const els: any[] = [];
+    for (const b of r.blocks as any[]) {
+      if (b.type === "actions") els.push(...b.elements);
+      else if (b.element) els.push(b.element);
+    }
+    const pickers = els.filter((e) => e.type === "users_select" || e.type === "multi_users_select");
+    expect(pickers).toHaveLength(2);
+    for (const e of pickers) expect(e.placeholder.text).toHaveLength(150);
+  });
+});
