@@ -160,9 +160,15 @@ A Button written as its own statement (`merge = Button("Merge", ...)`) has its
 statement name as action id (`merge`) even when it is only reached through a
 ternary such as `$phase == "ready" ? Actions([merge, hold]) : Actions([hold])`,
 so `byId` rules and lock ids match whichever branch rendered. (OpenUI itself
-loses the name there; the kit tags the label invisibly before rendering and
-restores the name afterwards. This covers Buttons whose first argument is a
-plain string; other controls reached through an expression still get `el_N`.)
+loses the name there; the kit tags the label invisibly, with a number chosen
+anew for each render, and restores the name afterwards. The label shows in full.)
+Limits: this covers Buttons written as their own statement whose first argument
+is a plain string; other controls reached through an expression still get
+`el_N`. A statement named like `el_3` is never tagged. A Button that is
+rendered more than once (inside `@Each`) keeps `el_N` ids on every copy, so a
+`byId` rule or lock id does not apply to repeated controls: use `buttons` or
+`default` rules for those. Pressing a button costs one extra render, to find
+its OpenUI id.
 
 Buttons inside Card and DataTable get ids like `el_3`. Their descriptions tell
 the model to `@Set` a `$variable` naming the row or card, so the event's

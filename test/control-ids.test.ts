@@ -63,17 +63,93 @@ a = Button("A", Action([
   @Set($x, 1)
 ]))
   indented = Button("nope")`;
-    const { source, names } = tagButtons(src);
-    expect(names).toEqual(["a"]);
+    const { source, buttons } = tagButtons(src);
+    expect(buttons.map((b) => b.name)).toEqual(["a"]);
     // exactly one tag was added, right after the opening quote of a's label
     const added = source.replace(/[\u2063\u2064\u200b\u200c]/g, "");
     expect(added).toBe(src);
-    expect(source.length - src.length).toBe(14);
+    expect(source.length - src.length).toBe(30);
     expect(source).toMatch(/^a = Button\("\u2063/m);
   });
 
   it("changes nothing in a source without Button statements", () => {
     const src = `root = Root([Section("hi")])`;
-    expect(tagButtons(src)).toEqual({ source: src, names: [] });
+    expect(tagButtons(src, 7)).toEqual({ source: src, nonce: 7, buttons: [] });
+  });
+});
+
+const mark = (n: number, width: number) => n.toString(2).padStart(width, "0").replace(/0/g, "\u200b").replace(/1/g, "\u200c");
+const FORGED = (index: number, nonce = 0) => `\u2063${mark(nonce, 16)}${mark(index, 12)}\u2064`;
+
+describe("tag safety", () => {
+  const SRC = `$l = ""
+$phase = "ready"
+dyn = Button($l, Action([@Set($l, "x")]))
+merge = Button("Merge", Action([@Set($l, "m")]))
+row = $phase == "ready" ? Actions([merge]) : Actions([])
+root = Root([Actions([dyn]), row])`;
+
+  it("a state-driven label carrying a copied tag never takes another button's id", async () => {
+    for (const nonce of [0, 1, 12345]) {
+      // index 0 is merge: the first tagged statement
+      const r = await engine.renderState(SRC, { $l: `${FORGED(0, nonce)}Harmless`, $phase: "ready" });
+      const [d, m] = (r.output as any[]).flatMap((b) => (b.type === "actions" ? b.elements : []));
+      expect(d.action_id).toBe("dyn");
+      expect(m.action_id).toBe("merge");
+    }
+  });
+
+  it("marker characters in the template and state are removed", () => {
+    const { source } = tagButtons(`x = Section("a${FORGED(0)}b")\nmerge = Button("M", Action([]))`, 5);
+    expect(source.replace(/[\u200b\u200c]/g, "").split("\u2063").length).toBe(2); // only our own tag is left
+    expect(source.split("\u2064").length).toBe(2);
+  });
+
+  it("a tag not at the start of the text is ignored", () => {
+    const tagged = tagButtons(`merge = Button("Merge", Action([]))`, 9);
+    const text = `x${tagged.source.match(/"([^"]*)"/)![1]}`;
+    const { result } = untagRender({ output: [{ type: "button", action_id: "el_0", text: { text } }], actionMap: { el_0: {} } }, tagged);
+    expect((result.output as any[])[0].action_id).toBe("el_0");
+  });
+
+  it("only OpenUI's generated ids are renamed", () => {
+    const tagged = tagButtons(`merge = Button("Merge", Action([]))`, 9);
+    const text = tagged.source.match(/"([^"]*)"/)![1]!;
+    const { result } = untagRender({ output: [{ type: "button", action_id: "other", text: { text } }], actionMap: { other: {} } }, tagged);
+    expect((result.output as any[])[0].action_id).toBe("other");
+  });
+
+  it("a Button inside @Each keeps generated ids on every copy", async () => {
+    const src = `$items = ["a", "b"]
+go = Button("Go", Action([@Set($items, [])]))
+root = Root([Actions(@Each($items, "i", go))])`;
+    const r = await engine.renderState(src, {});
+    expect(ids(r)).toEqual(["el_0", "el_1"]);
+    expect(labels(r)).toEqual(["Go", "Go"]);
+  });
+
+  it("a 75 character label renders in full", async () => {
+    const label = "L".repeat(75);
+    const r = await engine.renderState(`$p = "ready"\nb = Button("${label}", Action([@Set($p, "x")]))\nroot = Root([$p == "ready" ? Actions([b]) : Actions([])])`, {});
+    expect(labels(r)).toEqual([label]);
+    expect(ids(r)).toEqual(["b"]);
+  });
+
+  it("a statement named like a generated id is left untagged", async () => {
+    const src = `$p = "ready"
+el_0 = Button("Clash", Action([@Set($p, "x")]))
+other = Button("Other", Action([@Set($p, "y")]))
+root = Root([$p == "ready" ? Actions([el_0, other]) : Actions([])])`;
+    expect(tagButtons(src).buttons.map((b) => b.name)).toEqual(["other"]);
+    const r = await engine.renderState(src, {});
+    expect(new Set(ids(r)).size).toBe(2);
+  });
+
+  it("a commented-out Button statement is not tagged", () => {
+    const src = `// old = Button("Old", Action([]))
+# older = Button("Older", Action([]))
+x = 1 // trailing merge = Button("T", Action([]))
+real = Button("Real", Action([]))`;
+    expect(tagButtons(src).buttons.map((b) => b.name)).toEqual(["real"]);
   });
 });
