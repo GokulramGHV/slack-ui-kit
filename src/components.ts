@@ -361,6 +361,31 @@ export const NumberInput = defineBlockComponent({
   render: () => [],
 });
 
+/**
+ * Replaces OpenUI's TextInput (one line) and TextArea (several lines) to say they also work in Actions,
+ * with an optional placeholder and maximum length. In Actions the text box has no dispatch_action: Slack
+ * sends nothing while the user types; the text is read when a button on the same message is pressed.
+ * They render nothing themselves: Form and Actions read them.
+ */
+const textBox = (name: "TextInput" | "TextArea", what: string, example: string) =>
+  defineBlockComponent({
+    name,
+    description: `${what} bound to a $variable, inside a Form (shown in the modal) or inside Actions (a text box on the message; the text is saved when the user presses a button in the same message, it fires no event of its own). Optional: a placeholder (up to 150 characters) and a maximum length (1 to 3000, default 3000). e.g. ${example}`,
+    props: z.object({
+      label: z.string(),
+      value: reactive(z.string()),
+      placeholder: z.string().nullable().optional(),
+      maxLength: z.number().nullable().optional(),
+    }),
+    render: () => [],
+  });
+
+export const TextInput = textBox("TextInput", "A single-line text field", 'Actions([TextInput("Reason", $reason, "Why?"), Button("Abandon", Action([@Set($done, "yes")]))])');
+export const TextArea = textBox("TextArea", "A multi-line text field", 'Actions([TextArea("Reason for abandoning", $reason), Button("Abandon", ...)])');
+
+/** Slack's limit on the text in a text box. */
+const TEXT_MAX = 3000;
+
 /** What a SearchSelect's state holds: items with a value and the label to show. Plain strings are accepted too. */
 export type SearchItem = { value: string; label: string };
 
@@ -413,6 +438,25 @@ function messageInput(n: any, ctx: any): Block | undefined {
       },
     };
   }
+  if (n.typeName === "TextInput" || n.typeName === "TextArea") {
+    // Registered so the press is checked against the input rule; no dispatch_action, so typing sends nothing.
+    if (target) ctx.registerAction(id, { kind: "input", target });
+    const max = Number.isInteger(p.maxLength) && p.maxLength >= 1 ? Math.min(p.maxLength, TEXT_MAX) : TEXT_MAX;
+    const placeholder = clipTo(text(p.placeholder).trim(), 150);
+    return {
+      type: "input",
+      optional: true,
+      label: plainText(text(p.label).slice(0, 2000) || "Text"),
+      element: {
+        type: "plain_text_input",
+        action_id: id,
+        ...(n.typeName === "TextArea" ? { multiline: true } : {}),
+        max_length: max,
+        ...(placeholder ? { placeholder: plainText(placeholder) } : {}),
+        ...(current != null && current !== "" ? { initial_value: text(current).slice(0, max) } : {}),
+      },
+    };
+  }
   // SearchSelect
   if (target) ctx.registerAction(id, { kind: "input", target, source: text(p.source) });
   const multi = p.multi === true;
@@ -437,20 +481,20 @@ const stockActions = S.Actions as any;
 const stockActionItems: unknown[] = stockActions.props.shape.items.element.options;
 
 /**
- * Replaces OpenUI's Actions: the same row of controls, plus NumberInput and SearchSelect. Like
+ * Replaces OpenUI's Actions: the same row of controls, plus NumberInput, TextInput, TextArea and SearchSelect. Like
  * OpenUI's multi-selects, those two get their own input block (with dispatch_action) after the row.
  */
 export const Actions = defineBlockComponent({
   name: "Actions",
-  description: `${stockActions.description} Also NumberInput(label, $var) for a whole number, SearchSelect(name, $var, source, multi?) for a long list searched as the user types. A Form may sit in the row: its button opens the form.`,
-  props: z.object({ items: z.array(z.union([...stockActionItems, NumberInput.ref, SearchSelect.ref, Form.ref] as any)) }),
+  description: `${stockActions.description} Also NumberInput(label, $var) for a whole number, TextInput(label, $var, placeholder?, maxLength?) or TextArea(...) for typed text (saved when a button in the row is pressed), and SearchSelect(name, $var, source, multi?) for a long list searched as the user types. A Form may sit in the row: its button opens the form.`,
+  props: z.object({ items: z.array(z.union([...stockActionItems, NumberInput.ref, TextInput.ref, TextArea.ref, SearchSelect.ref, Form.ref] as any)) }),
   render: ({ props, node, ctx }) => {
     const items = ((props as any).items ?? []).slice(0, 25);
     // One row in the order written; a Form puts its open-form button in the row. Inputs go after the row.
     const row: Block[] = [];
     const inputs: Block[] = [];
     for (const n of items) {
-      if (isElement(n) && (n.typeName === "NumberInput" || n.typeName === "SearchSelect")) {
+      if (isElement(n) && (n.typeName === "NumberInput" || n.typeName === "TextInput" || n.typeName === "TextArea" || n.typeName === "SearchSelect")) {
         const b = messageInput(n, ctx);
         if (b) inputs.push(b);
       } else if (isElement(n) && n.typeName === "Form") {
@@ -505,7 +549,7 @@ export const KIT_COMPONENTS: ComponentChanges = {
     Alert,
     SearchSelect,
   ],
-  override: [Table, Form, Option, Radio, Checkboxes, NumberInput, Actions, UserSelect, MultiUserSelect],
+  override: [Table, Form, Option, Radio, Checkboxes, NumberInput, TextInput, TextArea, Actions, UserSelect, MultiUserSelect],
 };
 
 /** A change entry's component name: either a component, or { component, slots }. */

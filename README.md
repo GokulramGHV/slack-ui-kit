@@ -335,6 +335,26 @@ non-empty array or a non-null item. The event's `state` holds the items, and
 Like `TextBox`, changes save into state and send no event unless
 `events: "all"`; only buttons and form submits do by default.
 
+## Text typed on a card
+
+`TextInput` (one line) and `TextArea` (several lines) work inside `Actions`, so a
+person can type a reason right on the card and then press a button:
+
+```
+$reason = ""
+root = Root([Actions([TextArea("Reason for abandoning", $reason, "Why?"), Button("Abandon", Action([@Run(abandon)]), "danger")])])
+```
+
+Unlike `NumberInput` and `TextBox`, the text box has no `dispatch_action`: Slack
+sends nothing while the user types or presses Enter. Slack sends every input's
+value along with a button press, and the kit saves the text of each box into
+state before it runs the button's action, locks the card, or builds the event, so
+`$reason` is set when the action and the event see it. An empty box saves `""`.
+The usual rule applies: only boxes the presser may change under the card's
+`inputs` rule (or `byId`, `stateUser`) are taken; for anyone else the button
+still works but their text is ignored. Text typed but not followed by a button
+press is not saved. Limits: 3000 characters, placeholder 150.
+
 ## Message size
 
 Slack refuses a message whose blocks are too large (about 10 KB;
@@ -348,7 +368,7 @@ modest card over. Keep a card well under that:
 ## Controls inside a Container
 
 A `Container` may hold an `Actions` row (buttons, a `Form` button, `NumberInput`,
-`SearchSelect`), so a draft can carry its own buttons:
+`TextInput`, `TextArea`, `SearchSelect`), so a draft can carry its own buttons:
 
 ```
 box = Container("Draft", [Section("..."), Tags([...]), Context("..."), row], false, false, "full")
@@ -370,7 +390,7 @@ placeholder, it is replaced by the short failure note). The cases:
 
 - `NumberInput`, `SearchSelect`, `TextInput` and the other parts that render
   nothing alone (`Option`, `Source`, `Tag`, `Alert`, ...) under a parent that does not list them.
-  `NumberInput` and `SearchSelect` belong in `Actions` (`NumberInput` also in `Form`).
+  `NumberInput` and `SearchSelect` belong in `Actions` (`NumberInput`, `TextInput` and `TextArea` also in `Form`; `TextInput` and `TextArea` also in `Actions`).
 - Anything in `Actions.items`, `Form.fields` or `Section.accessory` that the slot
   does not list, such as a `Radio` in a `Form`. (A `Form` is listed in `Actions.items`.)
 
@@ -401,8 +421,9 @@ returning whether a row changed. `MemoryCardStore` is for tests and simple bots.
 | Table | `Table(headers, rows, align?)` | number cells, `["left", "right"]` |
 | DataTable | `DataTable(caption, headers, rows, pageSize?)` | cells: text, number, Button; messages only |
 | Card | `Card(title, body?, [Button...]?, subtitle?, subtext?, icon?)` | up to 3 buttons (more fails the render); `icon` is an http(s) image URL (anything else is left out); title and subtitle clip at 150 characters, body and subtext at 200, and a clip never splits a `<@U…>` mention, a `<link|label>` or a `:emoji:` |
-| Actions | `Actions([Button, Form, NumberInput, SearchSelect, ...])` | one row in the order written. A `Form` in the row puts its open-form button there, so a row can be `[Edit details, Cancel, Create]`; the form still opens its modal on click. `NumberInput` and `SearchSelect` get their own input block after the row |
+| Actions | `Actions([Button, Form, NumberInput, TextInput, TextArea, SearchSelect, ...])` | one row in the order written. A `Form` in the row puts its open-form button there, so a row can be `[Edit details, Cancel, Create]`; the form still opens its modal on click. `NumberInput`, `TextInput`, `TextArea` and `SearchSelect` get their own input block after the row |
 | NumberInput | `NumberInput(label, $var)` in `Form` or in `Actions([...])` | in `Actions` it is its own input block that saves when the user presses Enter; whole numbers; state holds a number, or null when cleared |
+| TextInput, TextArea | `TextInput(label, $var, placeholder?, maxLength?)` in `Form` or in `Actions([...])` | in `Actions` a text box on the message (`TextArea` is multi-line), see "Text typed on a card" below; `placeholder` clips at 150 characters, `maxLength` is 1 to 3000 (default 3000) |
 | SearchSelect | `SearchSelect(name, $var, source, multi?)` in `Actions([...])` | options load as the user types, see below |
 | UserSelect | `UserSelect(name, $var)` in `Form` or in `Actions([...])` | Slack `users_select`; state holds one user id, or "" when nobody is chosen. A value that does not match `^[UW][A-Z0-9]{2,}$` counts as empty, so a required field stays unfilled. The check is in `createSlackKit`; `createSlackUI` keeps OpenUI's plain behaviour and does not check ids |
 | MultiUserSelect | `MultiUserSelect(name, $var)` in `Form` or in `Actions([...])` | Slack `multi_users_select`; state holds a list of user ids (invalid ids are dropped) |

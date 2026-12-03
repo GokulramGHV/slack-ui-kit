@@ -521,6 +521,30 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
     }
   }
 
+  /**
+   * The card with the text typed into its text boxes (plain_text_input, no dispatch_action) taken from the
+   * press: Slack sends every input's value along with a button press. Only inputs this user may change
+   * are taken. Returns the card itself when nothing changed.
+   */
+  async function withTyped(card: CardRecord, click: Click, payload: any, client: SlackClient): Promise<CardRecord> {
+    if (card.kind !== "openui" || card.source === undefined) return card;
+    const sent: Record<string, any> = {};
+    for (const block of Object.values<any>(payload?.state?.values ?? {})) Object.assign(sent, block);
+    let state = card.state;
+    try {
+      for (const [actionId, el] of Object.entries(sent)) {
+        if (el?.type !== "plain_text_input" || card.controls[actionId] !== "input" || actionId === click.actionId) continue;
+        const rule = ruleFor(card, { id: actionId, kind: "input" });
+        if (!(await isAllowed(rule, click.user, card.owner, groupsFor(client), card.state))) continue;
+        const value = typeof el.value === "string" ? el.value : "";
+        state = (await silently(() => previewEngine.applyInteraction(card.source!, state, { actionId, value }))).state;
+      }
+    } catch {
+      return card;
+    }
+    return JSON.stringify(state) === JSON.stringify(card.state) ? card : { ...card, state };
+  }
+
   async function requiredMet(
     card: CardRecord,
     click: Click,
@@ -620,9 +644,10 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
           const event = await eventFor(card, decision);
           return { decision, done: decision.notify ? fire(event, card).then(() => result({ event })) : Promise.resolve(result()) };
         }
-        let base = card;
+        // A button press carries the text typed into the message's text boxes; fold it in first.
+        let base = decision.kind === "button" && !submit ? await withTyped(card, read.click, payload, client) : card;
         if (decision.lock) {
-          const check = await requiredMet(card, read.click, payload, client);
+          const check = await requiredMet(base, read.click, payload, client);
           base = check.base;
           if (!check.met) {
             if (submit) {
@@ -685,7 +710,7 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
         // Not locking: apply, then save with a version check; on conflict start again.
         let next: CardRecord;
         try {
-          next = await applyDecision(card, decision, { engine, now });
+          next = await applyDecision(base, decision, { engine, now });
         } catch (e) {
           await tell(client, card, user, messages.busy).catch(() => {});
           throw e;
