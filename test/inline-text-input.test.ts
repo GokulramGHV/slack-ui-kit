@@ -41,11 +41,10 @@ t = TextInput("Reason for abandoning", $reason, "Why?")
 go = Button("Abandon", Action([@Set($done, "yes")]))`;
 
 describe("TextInput and TextArea in Actions", () => {
-  it("render an input block with a plain_text_input and no dispatch_action, after the button row", async () => {
+  it("render an input block with a plain_text_input and no dispatch_action, above the button when written first", async () => {
     const { kit } = setup();
     const r = await kit.render(SRC);
     expect(r.blocks).toEqual([
-      { type: "actions", elements: [expect.objectContaining({ type: "button", action_id: "go" })] },
       {
         type: "input",
         block_id: textBoxBlockId("$reason", ""),
@@ -53,8 +52,9 @@ describe("TextInput and TextArea in Actions", () => {
         label: { type: "plain_text", text: "Reason for abandoning" },
         element: { type: "plain_text_input", action_id: "t", max_length: 3000, placeholder: { type: "plain_text", text: "Why?" } },
       },
+      { type: "actions", elements: [expect.objectContaining({ type: "button", action_id: "go" })] },
     ]);
-    expect((r.blocks[1] as any).dispatch_action).toBeUndefined();
+    expect((r.blocks[0] as any).dispatch_action).toBeUndefined();
     expect(r.controls).toMatchObject({ t: "input", go: "button" });
   });
 
@@ -277,5 +277,26 @@ go = Button("Go", Action([@Set($done, "yes")]))`;
       expect(t).not.toMatch(/[\uD800-\uDBFF]…$/);
       expect(t).not.toMatch(/&[a-z]*…$/);
     }
+  });
+
+  it("keeps the order written: inputs before buttons render above them, inputs after render below", async () => {
+    const { kit } = setup();
+    const kinds = (r: any) => r.blocks.map((b: any) => (b.type === "actions" ? `actions:${b.elements.map((e: any) => e.type).join("+")}` : b.element.type));
+    const src = (row: string) => `$t = ""\n$n = 1\n$d = ""\nroot = Root([Actions([${row}])])`;
+    const go = 'Button("Go", Action([@Set($d, "y")]))';
+    const stop = 'Button("Stop", Action([@Set($d, "n")]))';
+    expect(kinds(await kit.render(src(`TextArea("T", $t), ${go}, ${stop}`)))).toEqual(["plain_text_input", "actions:button+button"]);
+    expect(kinds(await kit.render(src(`${go}, ${stop}, TextArea("T", $t)`)))).toEqual(["actions:button+button", "plain_text_input"]);
+    expect(kinds(await kit.render(src(`${go}, TextInput("T", $t), ${stop}`)))).toEqual(["actions:button", "plain_text_input", "actions:button"]);
+    expect(kinds(await kit.render(src(`NumberInput("N", $n), TextInput("T", $t), ${go}`)))).toEqual(["number_input", "plain_text_input", "actions:button"]);
+  });
+
+  it("keeps block_ids of text boxes stable when the order splits the row", async () => {
+    const { kit } = setup();
+    const src = (row: string) => `$t = ""\n$d = ""\nroot = Root([Actions([${row}])])`;
+    const go = 'Button("Go", Action([@Set($d, "y")]))';
+    const a: any = await kit.render(src(`TextInput("T", $t), ${go}`));
+    const b: any = await kit.render(src(`${go}, TextInput("T", $t)`));
+    expect(a.blocks[0].block_id).toBe(b.blocks[1].block_id);
   });
 });

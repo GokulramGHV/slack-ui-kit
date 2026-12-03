@@ -109,7 +109,7 @@ describe("UserSelect in Actions", () => {
 });
 
 describe("MultiUserSelect in Actions", () => {
-  const MULTI = ROW.replace('$who = ""', "$who = []").replace('UserSelect("Co-owner", $who)', 'MultiUserSelect("Team", $who)');
+  const MULTI = ROW.replace("[u, go]", "[go, u]").replace('$who = ""', "$who = []").replace('UserSelect("Co-owner", $who)', 'MultiUserSelect("Team", $who)');
   it("renders multi_users_select with initial_users and saves a list of valid ids", async () => {
     const { kit, client } = setup();
     const r: any = await kit.render(MULTI.replace("$who = []", '$who = ["U1AAA", "bad"]'));

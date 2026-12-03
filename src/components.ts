@@ -517,7 +517,7 @@ const stockActionItems: unknown[] = stockActions.props.shape.items.element.optio
 
 /**
  * Replaces OpenUI's Actions: the same row of controls, plus NumberInput, TextInput, TextArea and SearchSelect. Like
- * OpenUI's multi-selects, those two get their own input block (with dispatch_action) after the row.
+ * OpenUI's multi-selects, those get their own input block (with dispatch_action), in the order written.
  */
 export const Actions = defineBlockComponent({
   name: "Actions",
@@ -525,13 +525,23 @@ export const Actions = defineBlockComponent({
   props: z.object({ items: z.array(z.union([...stockActionItems, NumberInput.ref, TextInput.ref, TextArea.ref, SearchSelect.ref, Form.ref] as any)) }),
   render: ({ props, node, ctx }) => {
     const items = ((props as any).items ?? []).slice(0, 25);
-    // One row in the order written; a Form puts its open-form button in the row. Inputs go after the row.
-    const row: Block[] = [];
-    const inputs: Block[] = [];
+    // Blocks in the order written: consecutive buttons and pickers share one row, and an input block (text box,
+    // number, search or multi-select) splits it, so an input written before the buttons shows above them.
+    // A Form puts its open-form button in the row.
+    const out: Block[] = [];
+    let row: Block[] = [];
+    const flush = () => {
+      if (row.length) out.push({ type: "actions", elements: row });
+      row = [];
+    };
+    const input = (b: Block) => {
+      flush();
+      out.push(b);
+    };
     for (const n of items) {
       if (isElement(n) && (n.typeName === "NumberInput" || n.typeName === "TextInput" || n.typeName === "TextArea" || n.typeName === "SearchSelect")) {
         const b = messageInput(n, ctx);
-        if (b) inputs.push(b);
+        if (b) input(b);
       } else if (isElement(n) && n.typeName === "Form") {
         for (const b of (Form as any).component({ props: n.props ?? {}, node: n, ctx }) as Block[]) {
           if (b.type === "actions") row.push(...(b.elements ?? []));
@@ -539,11 +549,12 @@ export const Actions = defineBlockComponent({
       } else {
         for (const b of stockActions.component({ props: { ...props, items: [n] }, node, ctx }) as Block[]) {
           if (b.type === "actions") row.push(...(b.elements ?? []).map(cleanPicker));
-          else inputs.push(b.type === "input" && (b as any).element ? ({ ...b, element: cleanPicker((b as any).element) } as Block) : b);
+          else input(b.type === "input" && (b as any).element ? ({ ...b, element: cleanPicker((b as any).element) } as Block) : b);
         }
       }
     }
-    return [...(row.length ? [{ type: "actions", elements: row }] : []), ...inputs];
+    flush();
+    return out;
   },
 });
 

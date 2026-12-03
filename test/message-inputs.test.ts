@@ -23,7 +23,7 @@ function setup(o: Parameters<typeof createSlackKit>[0] = {}) {
 const NUM = `$points = 3
 $done = ""
 root = Root([a])
-a = Actions([n, go])
+a = Actions([go, n])
 n = NumberInput("Points", $points)
 go = Button("Go", Action([@Set($done, "yes")]))`;
 
@@ -130,7 +130,7 @@ describe("NumberInput in Actions", () => {
 const SEARCH = `$people = [{value: "U1", label: "Ana"}]
 $owner = null
 root = Root([a])
-a = Actions([ppl, own, go])
+a = Actions([go, ppl, own])
 ppl = SearchSelect("People", $people, "people", true)
 own = SearchSelect("Owner", $owner, "directory")
 go = Button("Go", Action([@Set($people, $people)]))`;
