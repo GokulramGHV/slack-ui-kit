@@ -140,4 +140,21 @@ describe("TextInput and TextArea in Actions", () => {
     const named: any = await kit.handleAction(client, press(ts, "U9ABC", { el_0: "yes please" }, "el_1"));
     expect(named.card.state.$reason).toBe("yes please");
   });
+
+  it("works when the row is chosen by a ternary (tagged button ids) and the box is named", async () => {
+    const { kit, client } = setup();
+    const src = `$phase = "ready"
+$reason = ""
+$done = ""
+root = Root([row])
+row = $phase == "ready" ? Actions([why, go]) : Actions([go])
+why = TextInput("Reason", $reason)
+go = Button("Abandon", Action([@Set($done, "yes")]))`;
+    const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const card: any = await (kit as any).store?.get?.("C1", ts);
+    const boxId = Object.entries(card?.controls ?? {}).find(([, k]) => k === "input")?.[0] ?? "why";
+    const res: any = await kit.handleAction(client, press(ts, "U1", { [boxId]: "ternary ok" }));
+    expect(res.card.state.$reason).toBe("ternary ok");
+    expect(res.card.state.$done).toBe("yes");
+  });
 });
