@@ -19,7 +19,7 @@ import { lockedBlocks } from "./lock.js";
 import { createCardEngine, type CardEngine, type Render } from "./openui/engine.js";
 import { CardLimitError, CardPlacementError } from "./openui/placement.js";
 import { extendLibrary, type ComponentChanges, type SlackLibrary } from "./openui/library.js";
-import { withKitComponents } from "./components.js";
+import { textBoxBlockId, withKitComponents } from "./components.js";
 import { formModal } from "./modal.js";
 import { notificationText } from "./fallback.js";
 import { buildPrompt } from "./openui/prompt.js";
@@ -525,14 +525,15 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
 
   /**
    * What the press carried for the card's inputs: { target, value, type } for each input this user may
-   * change. Every id is looked up once, in a render of the card as the user saw it, and must be an input
-   * there of the type Slack sent (an id can mean another control after the card is redrawn). Values are
+   * change. Every id is looked up once, in a render of the card as stored now (which may differ from what the
+   * user saw if the bot redrew it meanwhile), and must be an input there of the type Slack sent; a text box
+   * must also come from the block_id that render gives it (an id can mean another control after a redraw). Values are
    * returned by their $variable, so applying them one after another cannot drift to another input.
    */
   async function carriedInputs(card: CardRecord, click: Click, payload: any, client: SlackClient): Promise<Carried[]> {
     if (card.kind !== "openui" || card.source === undefined) return [];
-    const sent: Record<string, any> = {};
-    for (const block of Object.values<any>(payload?.state?.values ?? {})) Object.assign(sent, block);
+    const sent: Record<string, { blockId: string; el: any }> = {};
+    for (const [blockId, block] of Object.entries<any>(payload?.state?.values ?? {})) for (const [id, el] of Object.entries<any>(block ?? {})) sent[id] = { blockId, el };
     if (!Object.keys(sent).length) return [];
     let before: Awaited<ReturnType<typeof previewEngine.renderState>>;
     try {
@@ -543,14 +544,17 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
     const types: Record<string, string> = {};
     eachElement(before.output, (el) => void (types[el.action_id] = el.type));
     const out: Carried[] = [];
-    for (const [actionId, el] of Object.entries(sent)) {
+    for (const [actionId, { blockId, el }] of Object.entries(sent)) {
       try {
         const entry = before.actionMap?.[actionId];
         if (actionId === click.actionId || entry?.kind !== "input" || types[actionId] !== el?.type) continue;
+        const target = entry.target.startsWith("$") ? entry.target : `$${entry.target}`;
+        // A text box counts only if the block it was typed in is the one this id has now: the same variable
+        // and saved value. After a redraw that moved the id to another variable, the text is dropped.
+        if (el.type === "plain_text_input" && blockId !== textBoxBlockId(target, card.state[entry.target] ?? card.state[target])) continue;
         // The press carries every input's value; keep only those this user may change.
         const rule = ruleFor(card, { id: actionId, kind: "input" });
         if (!(await isAllowed(rule, click.user, card.owner, groupsFor(client), card.state))) continue;
-        const target = entry.target.startsWith("$") ? entry.target : `$${entry.target}`;
         out.push({ target, value: elementValue(el), type: el.type });
       } catch (e) {
         // Skip this value only; the others are still kept.

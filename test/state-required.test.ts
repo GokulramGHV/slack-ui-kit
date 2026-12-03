@@ -1,3 +1,4 @@
+import { textBoxBlockId } from "../src/components.js";
 import { describe, expect, it } from "vitest";
 import { createSlackKit, type SlackKitOptions } from "../src/kit.js";
 import type { CardEvent } from "../src/types.js";
@@ -157,7 +158,7 @@ send = Button("Send", Action([@Set($sent, "yes")]))`;
     const { kit, client, events } = setup();
     const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, required: [["note"], ["pick"]] });
     client.calls.length = 0;
-    const state = { values: { blk: { tb: { type: "plain_text_input", value: "typed" } } } };
+    const state = { values: { [textBoxBlockId("$note", "")]: { tb: { type: "plain_text_input", value: "typed" } } } };
     await kit.handleAction(client, press(ts, { state }));
     const card = (await kit.getCard("C1", ts))!;
     expect(card.locked).toBeUndefined();

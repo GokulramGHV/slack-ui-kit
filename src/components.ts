@@ -386,6 +386,40 @@ export const TextArea = textBox("TextArea", "A multi-line text field", 'Actions(
 /** Slack's limit on the text in a text box. */
 const TEXT_MAX = 3000;
 
+const fnv = (s: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193) >>> 0;
+  return h.toString(36);
+};
+
+/**
+ * The block_id of a message text box: stable for the same $variable and the same saved value, so Slack keeps
+ * what the user typed when the card is redrawn with the same box, and different when the box now means another
+ * variable or the bot set a new value (so old typed text does not come back). A press is applied only when
+ * the block_id Slack sends matches the one the current render computes for that id.
+ */
+export const textBoxBlockId = (target: string, value: unknown): string => {
+  const t = target.startsWith("$") ? target : `$${target}`;
+  return `tb_${fnv(t)}_${fnv(text(value))}`;
+};
+
+/**
+ * Replaces OpenUI's TextBox only to give its block a block_id (see textBoxBlockId), so a button press can tell
+ * its text was typed into this box. Everything else is OpenUI's own.
+ */
+export const TextBox = defineBlockComponent({
+  name: "TextBox",
+  description: (S.TextBox as any).description,
+  props: (S.TextBox as any).props,
+  render: ({ props, node, ctx }) => {
+    const out = (S.TextBox as any).component({ props, node, ctx }) as Block[];
+    const target = ctx.bindTarget((props as any).value);
+    if (!target) return out;
+    const current = ctx.state[target];
+    return out.map((b) => (b.type === "input" ? { ...b, block_id: textBoxBlockId(target, current) } : b));
+  },
+});
+
 /** What a SearchSelect's state holds: items with a value and the label to show. Plain strings are accepted too. */
 export type SearchItem = { value: string; label: string };
 
@@ -445,6 +479,7 @@ function messageInput(n: any, ctx: any): Block | undefined {
     const placeholder = clipTo(text(p.placeholder).trim(), 150);
     return {
       type: "input",
+      ...(target ? { block_id: textBoxBlockId(target, current) } : {}),
       optional: true,
       label: plainText(text(p.label).slice(0, 2000) || "Text"),
       element: {
@@ -549,7 +584,7 @@ export const KIT_COMPONENTS: ComponentChanges = {
     Alert,
     SearchSelect,
   ],
-  override: [Table, Form, Option, Radio, Checkboxes, NumberInput, TextInput, TextArea, Actions, UserSelect, MultiUserSelect],
+  override: [Table, Form, Option, Radio, Checkboxes, NumberInput, TextInput, TextArea, TextBox, Actions, UserSelect, MultiUserSelect],
 };
 
 /** A change entry's component name: either a component, or { component, slots }. */

@@ -50,12 +50,18 @@ function chosen(el: Record<string, any>): string | undefined {
 /** Slack takes at most 3000 characters in a section's text. */
 const SECTION_MAX = 3000;
 
-/** Shorten already-escaped text to `max` characters with an ellipsis, never cutting inside an `&lt;`-style escape. */
+/**
+ * Shorten mrkdwn text to `max` characters with an ellipsis, never cutting inside an `&lt;`-style escape,
+ * an open `<...>` token (mention, date, link) or a surrogate pair.
+ */
 function clipEscaped(escaped: string, max: number): string {
   if (escaped.length <= max) return escaped;
   let cut = escaped.slice(0, Math.max(0, max - 1));
   const amp = cut.lastIndexOf("&");
-  if (amp >= 0 && amp > cut.length - 6 && !cut.slice(amp).includes(";")) cut = cut.slice(0, amp);
+  if (amp >= 0 && !cut.slice(amp).includes(";") && cut.length - amp < 6) cut = cut.slice(0, amp);
+  const open = cut.lastIndexOf("<");
+  if (open >= 0 && !cut.slice(open).includes(">")) cut = cut.slice(0, open);
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
   return `${cut}…`;
 }
 

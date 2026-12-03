@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vitest";
 import { createSlackKit, type CardEvent } from "../src/index.js";
+import { textBoxBlockId } from "../src/components.js";
 import { freeze } from "../src/lock.js";
 import { buildPrompt } from "../src/openui/index.js";
 import { fakeClient } from "./helpers/fake-client.js";
 
 const target = { channel: "C1" };
-const press = (ts: string, user: string, typed: Record<string, string | null | undefined>, actionId = "go") => ({
+/** The block_id the posted card gives the input with this action id (what Slack sends back in state.values). */
+const blockIdOf = (client: any, id: string): string => {
+  const find = (bs: any[]): string | undefined =>
+    bs.flatMap((b) => (b.type === "container" ? [find(b.child_blocks ?? [])] : [b.element?.action_id === id ? b.block_id : undefined])).find(Boolean);
+  const sent = [...client.calls].reverse().find((c: any) => c.args?.blocks && find(c.args.blocks));
+  return (sent && find(sent.args.blocks)) ?? `b_${id}`;
+};
+const press = (ts: string, user: string, typed: Record<string, string | null | undefined>, actionId = "go", client?: any) => ({
   type: "block_actions",
   user: { id: user },
   channel: { id: "C1" },
@@ -13,7 +21,7 @@ const press = (ts: string, user: string, typed: Record<string, string | null | u
   trigger_id: "t",
   state: {
     values: Object.fromEntries(
-      Object.entries(typed).map(([id, value]) => [`b_${id}`, { [id]: { type: "plain_text_input", value: value ?? null } }]),
+      Object.entries(typed).map(([id, value]) => [client ? blockIdOf(client, id) : `b_${id}`, { [id]: { type: "plain_text_input", value: value ?? null } }]),
     ),
   },
   actions: [{ type: "button", action_id: actionId, text: { type: "plain_text", text: "Abandon" }, value: "x" }],
@@ -40,6 +48,7 @@ describe("TextInput and TextArea in Actions", () => {
       { type: "actions", elements: [expect.objectContaining({ type: "button", action_id: "go" })] },
       {
         type: "input",
+        block_id: textBoxBlockId("$reason", ""),
         optional: true,
         label: { type: "plain_text", text: "Reason for abandoning" },
         element: { type: "plain_text_input", action_id: "t", max_length: 3000, placeholder: { type: "plain_text", text: "Why?" } },
@@ -78,7 +87,7 @@ describe("TextInput and TextArea in Actions", () => {
   it("typing sends no event of its own: a press carries the typed text into state and the event", async () => {
     const { kit, events, client } = setup();
     const { ts } = await kit.postCard(client, target, SRC, { owner: "U1", placeholder: false, access: { default: "anyone", lock: "never" } });
-    const res: any = await kit.handleAction(client, press(ts, "U1", { t: "too slow" }));
+    const res: any = await kit.handleAction(client, press(ts, "U1", { t: "too slow" }, "go", client));
     expect(res.card.state.$reason).toBe("too slow");
     expect(res.card.state.$done).toBe("yes");
     expect(events).toHaveLength(1);
@@ -88,7 +97,7 @@ describe("TextInput and TextArea in Actions", () => {
   it("carries the text into a locking press and shows it in the lock summary", async () => {
     const { kit, events, client } = setup();
     const { ts } = await kit.postCard(client, target, SRC, { owner: "U1", placeholder: false });
-    const res: any = await kit.handleAction(client, press(ts, "U1", { t: "not needed" }));
+    const res: any = await kit.handleAction(client, press(ts, "U1", { t: "not needed" }, "go", client));
     await new Promise((r) => setTimeout(r, 0));
     expect(res.card.state.$reason).toBe("not needed");
     expect(res.card.locked).toBeTruthy();
@@ -100,7 +109,7 @@ describe("TextInput and TextArea in Actions", () => {
   it("an empty box (Slack sends null) saves an empty string", async () => {
     const { kit, events, client } = setup();
     const { ts } = await kit.postCard(client, target, SRC, { owner: "U1", placeholder: false });
-    const res: any = await kit.handleAction(client, press(ts, "U1", { t: null }));
+    const res: any = await kit.handleAction(client, press(ts, "U1", { t: null }, "go", client));
     expect(res.card.state.$reason).toBe("");
     expect(events[0]!.state).toMatchObject({ $reason: "", $done: "yes" });
   });
@@ -109,7 +118,7 @@ describe("TextInput and TextArea in Actions", () => {
     const { kit, client } = setup();
     const src = SRC.replace('$reason = ""', '$reason = "old"');
     const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false });
-    const res: any = await kit.handleAction(client, press(ts, "U1", { t: "" }));
+    const res: any = await kit.handleAction(client, press(ts, "U1", { t: "" }, "go", client));
     expect(res.card.state.$reason).toBe("");
   });
 
@@ -120,7 +129,7 @@ describe("TextInput and TextArea in Actions", () => {
       placeholder: false,
       access: { buttons: "anyone", inputs: "owner" },
     });
-    const res: any = await kit.handleAction(client, press(ts, "U2", { t: "sneaky" }));
+    const res: any = await kit.handleAction(client, press(ts, "U2", { t: "sneaky" }, "go", client));
     expect(res.decision.type).toBe("apply");
     expect(res.card.state.$reason).toBe("");
     expect(res.card.state.$done).toBe("yes");
@@ -136,9 +145,9 @@ describe("TextInput and TextArea in Actions", () => {
       trusted: true,
       access: { buttons: "anyone", inputs: { stateUser: "who" }, lock: "never" },
     } as any);
-    const other: any = await kit.handleAction(client, press(ts, "U2", { el_0: "nope" }, "el_1"));
+    const other: any = await kit.handleAction(client, press(ts, "U2", { el_0: "nope" }, "el_1", client));
     expect(other.card.state.$reason).toBe("");
-    const named: any = await kit.handleAction(client, press(ts, "U9ABC", { el_0: "yes please" }, "el_1"));
+    const named: any = await kit.handleAction(client, press(ts, "U9ABC", { el_0: "yes please" }, "el_1", client));
     expect(named.card.state.$reason).toBe("yes please");
   });
 
@@ -154,7 +163,7 @@ go = Button("Abandon", Action([@Set($done, "yes")]))`;
     const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, access: { lock: "never" } });
     const card: any = await (kit as any).store?.get?.("C1", ts);
     const boxId = Object.entries(card?.controls ?? {}).find(([, k]) => k === "input")?.[0] ?? "why";
-    const res: any = await kit.handleAction(client, press(ts, "U1", { [boxId]: "ternary ok" }));
+    const res: any = await kit.handleAction(client, press(ts, "U1", { [boxId]: "ternary ok" }, "go", client));
     expect(res.card.state.$reason).toBe("ternary ok");
     expect(res.card.state.$done).toBe("yes");
   });
@@ -162,7 +171,7 @@ go = Button("Abandon", Action([@Set($done, "yes")]))`;
   it("a long typed text keeps the lock summary sections within Slack's 3000 characters", async () => {
     const { kit, client } = setup();
     const { ts } = await kit.postCard(client, target, SRC, { owner: "U1", placeholder: false });
-    await kit.handleAction(client, press(ts, "U1", { t: "<".repeat(3000) }));
+    await kit.handleAction(client, press(ts, "U1", { t: "<".repeat(3000) }, "go", client));
     await new Promise((r) => setTimeout(r, 0));
     const update = client.calls.filter((c) => c.method === "chat.update").pop()!.args;
     const sections = update.blocks.filter((b: any) => b.type === "section");
@@ -191,7 +200,7 @@ go = Button("Abandon", Action([@Set($done, "yes")]))`;
     const src = `$n = 3\n$done = ""\nroot = Root([Actions([NumberInput("Points", $n), Button("Go", Action([@Set($done, "yes")]))])])`;
     const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, access: { lock: "never" } });
     const button = Object.entries((await kit.render(src)).controls).find(([, k]) => k === "button")![0];
-    const res: any = await kit.handleAction(client, press(ts, "U1", { n: "<!channel>" }, button));
+    const res: any = await kit.handleAction(client, press(ts, "U1", { n: "<!channel>" }, button, client));
     expect(res.decision.type).toBe("apply");
     expect(res.card.state.$n).toBe(3);
     expect(res.card.state.$done).toBe("yes");
@@ -205,7 +214,68 @@ go = Button("Abandon", Action([@Set($done, "yes")]))`;
     const ids = controls.filter(([, k]) => k === "input").map(([id]) => id);
     const button = controls.find(([, k]) => k === "button")![0];
     expect(ids).toHaveLength(2);
-    const res: any = await kit.handleAction(client, press(ts, "U1", { [ids[0]!]: "one", [ids[1]!]: "two" }, button));
+    const res: any = await kit.handleAction(client, press(ts, "U1", { [ids[0]!]: "one", [ids[1]!]: "two" }, button, client));
     expect(res.card.state).toMatchObject({ $a: "one", $b: "two", $done: "yes" });
+  });
+
+  const FLIP = `$phase = "a"
+$x = ""
+$y = ""
+$done = ""
+root = Root([row])
+row = $phase == "a" ? Actions([TextInput("X", $x), go]) : Actions([TextInput("Y", $y), go])
+go = Button("Go", Action([@Set($done, "yes")]))`;
+
+  it("drops text typed in a box that the bot redrew as another variable; the button still runs", async () => {
+    const { kit, client } = setup();
+    const { ts } = await kit.postCard(client, target, FLIP, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const controls = Object.entries((await kit.render(FLIP)).controls);
+    const box = controls.find(([, k]) => k === "input")![0];
+    const button = controls.find(([, k]) => k === "button")![0];
+    const typedInX = press(ts, "U1", { [box]: "meant for X" }, button, client); // block ids as the user saw them
+    await kit.updateCard(client, "C1", ts, { data: { phase: "b" }, replaceKeys: [] });
+    const res: any = await kit.handleAction(client, typedInX);
+    expect(res.decision.type).toBe("apply");
+    expect(res.card.state.$done).toBe("yes");
+    expect(res.card.state.$y).toBe("");
+    expect(res.card.state.$x).toBe("");
+  });
+
+  it("keeps working when the same box is redrawn with the same variable and value", async () => {
+    const { kit, client } = setup();
+    const { ts } = await kit.postCard(client, target, FLIP, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const controls = Object.entries((await kit.render(FLIP)).controls);
+    const box = controls.find(([, k]) => k === "input")![0];
+    const button = controls.find(([, k]) => k === "button")![0];
+    const typed = press(ts, "U1", { [box]: "still here" }, button, client);
+    await kit.updateCard(client, "C1", ts, { data: { done: "" }, replaceKeys: [] });
+    const res: any = await kit.handleAction(client, typed);
+    expect(res.card.state.$x).toBe("still here");
+  });
+
+  it("a box the bot reset gets a new block_id, so old typed text is not applied", async () => {
+    const { kit, client } = setup();
+    const src = FLIP.replace('$x = ""', '$x = "old"');
+    const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const controls = Object.entries((await kit.render(src)).controls);
+    const box = controls.find(([, k]) => k === "input")![0];
+    const button = controls.find(([, k]) => k === "button")![0];
+    const typed = press(ts, "U1", { [box]: "stale" }, button, client);
+    await kit.updateCard(client, "C1", ts, { data: { x: "" }, replaceKeys: [] });
+    const res: any = await kit.handleAction(client, typed);
+    expect(res.card.state.$x).toBe("");
+  });
+
+  it("clips lock summaries outside <...> tokens and surrogate pairs", () => {
+    const el = (value: string) => ({ type: "plain_text_input", action_id: "a", initial_value: value });
+    const wide = freeze([{ type: "input", label: { type: "plain_text", text: "L" }, element: { type: "users_select", action_id: "u", initial_user: "U1" } }]);
+    expect(wide[0]!.text.text).toContain("<@U1>");
+    for (const value of ["😀".repeat(2000), "x".repeat(2985) + "&amp;&amp;&amp;"]) {
+      const [b] = freeze([{ type: "input", label: { type: "plain_text", text: "L" }, element: el(value) }]);
+      const t: string = b!.text.text;
+      expect(t.length).toBeLessThanOrEqual(3000);
+      expect(t).not.toMatch(/[\uD800-\uDBFF]…$/);
+      expect(t).not.toMatch(/&[a-z]*…$/);
+    }
   });
 });
