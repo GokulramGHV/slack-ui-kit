@@ -19,7 +19,7 @@ import { lockedBlocks } from "./lock.js";
 import { createCardEngine, type CardEngine, type Render } from "./openui/engine.js";
 import { CardLimitError, CardPlacementError } from "./openui/placement.js";
 import { extendLibrary, type ComponentChanges, type SlackLibrary } from "./openui/library.js";
-import { textBoxBlockId, withKitComponents } from "./components.js";
+import { textBoxBlockBase, textBoxBlockId, withKitComponents } from "./components.js";
 import { formModal } from "./modal.js";
 import { notificationText } from "./fallback.js";
 import { buildPrompt } from "./openui/prompt.js";
@@ -250,6 +250,10 @@ function holdsInput(b: Block): boolean {
   return false;
 }
 
+/** True when any stored block (at any depth) has a text-box block_id. */
+const hasTextBoxIds = (blocks: readonly Block[] | undefined): boolean =>
+  (blocks ?? []).some((b: any) => (typeof b?.block_id === "string" && b.block_id.startsWith("tb_")) || hasTextBoxIds(b?.child_blocks));
+
 type Carried = { target: string; value: unknown; type: string };
 
 export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
@@ -293,8 +297,9 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
   /**
    * Put the stored blocks back, undoing what Slack already changed on the clicker's screen.
    * Slack keeps a tick or a pick on screen when the update carries the same blocks, so each
-   * block holding an input gets a new block_id, which makes Slack draw it fresh. The kit never
-   * reads block_id on message cards, and the stored blocks stay as they were.
+   * block holding an input gets a new block_id, which makes Slack draw it fresh. A text box keeps its
+   * `tb_` id and gets a `~r...` suffix, which carriedInputs ignores, so text typed after the redraw still
+   * matches. The stored blocks stay as they were.
    */
   let redraws = 0;
   const redraw = (client: SlackClient, card: CardRecord) => {
@@ -303,7 +308,7 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
       (b as any).type === "container"
         ? { ...b, child_blocks: ((b as any).child_blocks ?? []).map((c: Block, j: number) => refresh(c, `${tag}_${j}`)) }
         : holdsInput(b)
-          ? { ...b, block_id: `${fresh}_${tag}` }
+          ? { ...b, block_id: typeof (b as any).block_id === "string" && (b as any).block_id.startsWith("tb_") ? `${textBoxBlockBase((b as any).block_id)}~${fresh}_${tag}` : `${fresh}_${tag}` }
           : b;
     const blocks = card.blocks.map((b, i) => refresh(b, String(i)));
     return write(client, card, blocks).catch(() => {});
@@ -551,7 +556,9 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
         const target = entry.target.startsWith("$") ? entry.target : `$${entry.target}`;
         // A text box counts only if the block it was typed in is the one this id has now: the same variable
         // and saved value. After a redraw that moved the id to another variable, the text is dropped.
-        if (el.type === "plain_text_input" && blockId !== textBoxBlockId(target, card.state[entry.target] ?? card.state[target])) continue;
+        // A card stored before text boxes had block_ids has none to compare: fall back to the type check alone.
+        const legacy = !blockId.startsWith("tb_") && !hasTextBoxIds(card.blocks);
+        if (el.type === "plain_text_input" && !legacy && textBoxBlockBase(blockId) !== textBoxBlockId(target, card.state[entry.target] ?? card.state[target], actionId)) continue;
         // The press carries every input's value; keep only those this user may change.
         const rule = ruleFor(card, { id: actionId, kind: "input" });
         if (!(await isAllowed(rule, click.user, card.owner, groupsFor(client), card.state))) continue;

@@ -396,12 +396,16 @@ const fnv = (s: string): string => {
  * The block_id of a message text box: stable for the same $variable and the same saved value, so Slack keeps
  * what the user typed when the card is redrawn with the same box, and different when the box now means another
  * variable or the bot set a new value (so old typed text does not come back). A press is applied only when
- * the block_id Slack sends matches the one the current render computes for that id.
+ * the block_id Slack sends matches the one the current render computes for that id. The action id is part of
+ * it, so two boxes bound to the same variable still get different block_ids (Slack needs them unique).
  */
-export const textBoxBlockId = (target: string, value: unknown): string => {
+export const textBoxBlockId = (target: string, value: unknown, actionId: string): string => {
   const t = target.startsWith("$") ? target : `$${target}`;
-  return `tb_${fnv(t)}_${fnv(text(value))}`;
+  return `tb_${fnv(t)}_${fnv(text(value))}_${fnv(actionId)}`;
 };
+
+/** The part of a text box block_id the kit compares: a redraw adds a `~r...` suffix that is dropped. */
+export const textBoxBlockBase = (blockId: string): string => blockId.split("~")[0]!;
 
 /**
  * Replaces OpenUI's TextBox only to give its block a block_id (see textBoxBlockId), so a button press can tell
@@ -416,7 +420,7 @@ export const TextBox = defineBlockComponent({
     const target = ctx.bindTarget((props as any).value);
     if (!target) return out;
     const current = ctx.state[target];
-    return out.map((b) => (b.type === "input" ? { ...b, block_id: textBoxBlockId(target, current) } : b));
+    return out.map((b) => (b.type === "input" ? { ...b, block_id: textBoxBlockId(target, current, String((b as any).element?.action_id ?? "")) } : b));
   },
 });
 
@@ -479,7 +483,7 @@ function messageInput(n: any, ctx: any): Block | undefined {
     const placeholder = clipTo(text(p.placeholder).trim(), 150);
     return {
       type: "input",
-      ...(target ? { block_id: textBoxBlockId(target, current) } : {}),
+      ...(target ? { block_id: textBoxBlockId(target, current, id) } : {}),
       optional: true,
       label: plainText(text(p.label).slice(0, 2000) || "Text"),
       element: {

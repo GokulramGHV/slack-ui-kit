@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSlackKit, type CardEvent } from "../src/index.js";
+import { createSlackKit, MemoryCardStore, type CardEvent } from "../src/index.js";
 import { textBoxBlockId } from "../src/components.js";
 import { freeze } from "../src/lock.js";
 import { buildPrompt } from "../src/openui/index.js";
@@ -47,7 +47,7 @@ describe("TextInput and TextArea in Actions", () => {
     expect(r.blocks).toEqual([
       {
         type: "input",
-        block_id: textBoxBlockId("$reason", ""),
+        block_id: textBoxBlockId("$reason", "", "t"),
         optional: true,
         label: { type: "plain_text", text: "Reason for abandoning" },
         element: { type: "plain_text_input", action_id: "t", max_length: 3000, placeholder: { type: "plain_text", text: "Why?" } },
@@ -291,12 +291,67 @@ go = Button("Go", Action([@Set($done, "yes")]))`;
     expect(kinds(await kit.render(src(`NumberInput("N", $n), TextInput("T", $t), ${go}`)))).toEqual(["number_input", "plain_text_input", "actions:button"]);
   });
 
-  it("keeps block_ids of text boxes stable when the order splits the row", async () => {
+  it("keeps a text box's block_id the same across renders of the same card", async () => {
     const { kit } = setup();
-    const src = (row: string) => `$t = ""\n$d = ""\nroot = Root([Actions([${row}])])`;
-    const go = 'Button("Go", Action([@Set($d, "y")]))';
-    const a: any = await kit.render(src(`TextInput("T", $t), ${go}`));
-    const b: any = await kit.render(src(`${go}, TextInput("T", $t)`));
-    expect(a.blocks[0].block_id).toBe(b.blocks[1].block_id);
+    const src = `$t = ""\n$d = ""\nroot = Root([Actions([TextInput("T", $t), Button("Go", Action([@Set($d, "y")]))])])`;
+    const a: any = await kit.render(src);
+    const b: any = await kit.render(src);
+    expect(a.blocks[0].block_id).toMatch(/^tb_/);
+    expect(a.blocks[0].block_id).toBe(b.blocks[0].block_id);
+  });
+
+  const idsOf = async (kit: any, src: string) => {
+    const r: any = await kit.render(src);
+    const els = r.blocks.flatMap((b: any) => (b.type === "actions" ? b.elements : b.element ? [b.element] : []));
+    return {
+      box: els.find((e: any) => e.type === "plain_text_input")?.action_id as string,
+      radio: els.find((e: any) => e.type === "radio_buttons")?.action_id as string,
+      button: (Object.entries(r.controls).find(([, k]) => k === "button") as any)[0] as string,
+    };
+  };
+
+  it("text typed after a refused press (redraw) is still carried", async () => {
+    const { kit, client } = setup();
+    const src = `$who = ""\n$reason = ""\n$done = ""
+root = Root([Actions([TextInput("Reason", $reason), Button("Go", Action([@Set($done, "yes")]))]), Radio("Who", $who, [Option("a", "A")])])`;
+    const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, required: [["who"]] });
+    const { box, radio, button } = await idsOf(kit, src);
+    const first: any = await kit.handleAction(client, press(ts, "U1", { [box]: "" }, button, client));
+    expect(first.card.locked).toBeUndefined(); // refused: who is missing, so the card is redrawn
+    expect(client.calls.some((c) => c.method === "chat.update")).toBe(true);
+    await kit.handleAction(client, { type: "block_actions", user: { id: "U1" }, channel: { id: "C1" }, message: { ts }, trigger_id: "t", actions: [{ type: "radio_buttons", action_id: radio, selected_option: { value: "a" } }] });
+    const res: any = await kit.handleAction(client, press(ts, "U1", { [box]: "my reason" }, button, client));
+    expect(res.card.state.$reason).toBe("my reason");
+    expect(res.card.locked).toBeTruthy();
+  });
+
+  it("two boxes on one variable get distinct block_ids and each press carries the right one", async () => {
+    const { kit, client } = setup();
+    const src = `$t = ""\n$d = ""\nroot = Root([Actions([TextInput("One", $t), TextArea("Two", $t), Button("Go", Action([@Set($d, "y")]))])])`;
+    const r: any = await kit.render(src);
+    const ids = r.blocks.filter((b: any) => b.type === "input").map((b: any) => b.block_id);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+    const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const els = r.blocks.filter((b: any) => b.type === "input").map((b: any) => b.element.action_id);
+    const button = (Object.entries(r.controls).find(([, k]) => k === "button") as any)[0];
+    const res: any = await kit.handleAction(client, press(ts, "U1", { [els[0]]: "first", [els[1]]: "second" }, button, client));
+    expect(["first", "second"]).toContain(res.card.state.$t);
+    const only: any = await kit.handleAction(client, press(ts, "U1", { [els[1]]: "second only" }, button, client));
+    expect(only.card.state.$t).toBe("second only");
+  });
+
+  it("a card stored before text boxes had block_ids still takes typed text (type check only)", async () => {
+    const store = new MemoryCardStore();
+    const { kit, client } = setup({ store });
+    const { ts } = await kit.postCard(client, target, SRC, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const card: any = (await store.get("C1", ts))!;
+    const strip = (bs: any[]): any[] => bs.map((b) => { const { block_id: _b, ...rest } = b; return rest; });
+    expect(JSON.stringify(card.blocks)).toContain("tb_");
+    expect(await store.put({ ...card, blocks: strip(card.blocks) }, card.version)).toBe(true);
+    expect(JSON.stringify((await store.get("C1", ts))!.blocks)).not.toContain("tb_");
+    const payload = press(ts, "U1", { t: "old card" }, "go"); // Slack's own random block id, no tb_
+    const res: any = await kit.handleAction(client, payload);
+    expect(res.card.state.$reason).toBe("old card");
   });
 });
