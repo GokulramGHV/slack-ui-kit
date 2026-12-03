@@ -47,7 +47,36 @@ function chosen(el: Record<string, any>): string | undefined {
   }
 }
 
-const line = (label: string | undefined, value: string) => `*${label ? esc(label) : "Chosen"}:* ${value || "none"}`;
+/** Slack takes at most 3000 characters in a section's text. */
+const SECTION_MAX = 3000;
+
+/** Shorten already-escaped text to `max` characters with an ellipsis, never cutting inside an `&lt;`-style escape. */
+function clipEscaped(escaped: string, max: number): string {
+  if (escaped.length <= max) return escaped;
+  let cut = escaped.slice(0, Math.max(0, max - 1));
+  const amp = cut.lastIndexOf("&");
+  if (amp >= 0 && amp > cut.length - 6 && !cut.slice(amp).includes(";")) cut = cut.slice(0, amp);
+  return `${cut}…`;
+}
+
+const line = (label: string | undefined, value: string) => {
+  const head = `*${label ? clipEscaped(esc(label), 100) : "Chosen"}:* `;
+  return head + clipEscaped(value || "none", SECTION_MAX - head.length);
+};
+
+/** Sections for lines of summary text, each section's text within Slack's limit. */
+function summarySections(lines: string[]): Block[] {
+  const out: Block[] = [];
+  let cur = "";
+  for (const l of lines) {
+    if (cur && cur.length + 1 + l.length > SECTION_MAX) {
+      out.push({ type: "section", text: md(cur) });
+      cur = l;
+    } else cur = cur ? `${cur}\n${l}` : l;
+  }
+  if (cur) out.push({ type: "section", text: md(cur) });
+  return out;
+}
 
 /** Slack date token, so each reader sees their own local time. */
 export function dateToken(iso: string): string {
@@ -73,7 +102,7 @@ function freezeBlock(block: Block): Block[] {
           if (value !== undefined) lines.push(line(plain(el.placeholder), value));
         }
       }
-      return [...(keep.length ? [{ ...block, elements: keep }] : []), ...(lines.length ? [{ type: "section", text: md(lines.join("\n")) }] : [])];
+      return [...(keep.length ? [{ ...block, elements: keep }] : []), ...summarySections(lines)];
     }
     case "input": {
       const value = chosen(block.element ?? {});

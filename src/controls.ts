@@ -6,7 +6,7 @@ import type { ControlKind } from "./types.js";
 export type Controls = Record<string, ControlKind>;
 
 /** Calls `fn` for every object with a string action_id, at any depth. */
-function eachElement(node: unknown, fn: (el: Record<string, any>) => void): void {
+export function eachElement(node: unknown, fn: (el: Record<string, any>) => void): void {
   if (Array.isArray(node)) {
     for (const n of node) eachElement(n, fn);
   } else if (node && typeof node === "object") {

@@ -350,10 +350,15 @@ sends nothing while the user types or presses Enter. Slack sends every input's
 value along with a button press, and the kit saves the text of each box into
 state before it runs the button's action, locks the card, or builds the event, so
 `$reason` is set when the action and the event see it. An empty box saves `""`.
+The same goes for a `TextBox` on the card: besides saving on Enter, its text is
+also taken when a button is pressed, so text typed without Enter is not lost.
+Only a plain text box is taken this way, and only where the id still names that
+box in the card as it was drawn.
 The usual rule applies: only boxes the presser may change under the card's
 `inputs` rule (or `byId`, `stateUser`) are taken; for anyone else the button
 still works but their text is ignored. Text typed but not followed by a button
-press is not saved. Limits: 3000 characters, placeholder 150.
+press is not saved. Limits: 3000 characters, placeholder 150. A lock summary line
+is cut with an ellipsis to fit Slack's 3000-character section limit.
 
 ## Message size
 

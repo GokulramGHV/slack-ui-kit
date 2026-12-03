@@ -12,7 +12,7 @@ import type { SlackTools } from "@openuidev/channels/slack";
 import { isAllowed, ruleFor, type GroupResolver } from "./access.js";
 import { clipTo } from "./blocks.js";
 import { applyDecision, blocksOf, lockInfoFor, newOpenUICard } from "./apply.js";
-import { controlsFromBlocks, controlsFromRender, stateLabelsFromRender } from "./controls.js";
+import { controlsFromBlocks, eachElement, controlsFromRender, stateLabelsFromRender } from "./controls.js";
 import { clickFromAction, clickFromSubmission, decide, elementValue, type Click, type Decision } from "./decide.js";
 import { slackGroupResolver } from "./groups.js";
 import { lockedBlocks } from "./lock.js";
@@ -249,6 +249,8 @@ function holdsInput(b: Block): boolean {
   if (blk.type === "section") return isInput(blk.accessory);
   return false;
 }
+
+type Carried = { target: string; value: unknown; type: string };
 
 export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
   const store = opts.store ?? new MemoryCardStore();
@@ -522,25 +524,51 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
   }
 
   /**
-   * The card with the text typed into its text boxes (plain_text_input, no dispatch_action) taken from the
-   * press: Slack sends every input's value along with a button press. Only inputs this user may change
-   * are taken. Returns the card itself when nothing changed.
+   * What the press carried for the card's inputs: { target, value, type } for each input this user may
+   * change. Every id is looked up once, in a render of the card as the user saw it, and must be an input
+   * there of the type Slack sent (an id can mean another control after the card is redrawn). Values are
+   * returned by their $variable, so applying them one after another cannot drift to another input.
    */
-  async function withTyped(card: CardRecord, click: Click, payload: any, client: SlackClient): Promise<CardRecord> {
-    if (card.kind !== "openui" || card.source === undefined) return card;
+  async function carriedInputs(card: CardRecord, click: Click, payload: any, client: SlackClient): Promise<Carried[]> {
+    if (card.kind !== "openui" || card.source === undefined) return [];
     const sent: Record<string, any> = {};
     for (const block of Object.values<any>(payload?.state?.values ?? {})) Object.assign(sent, block);
-    let state = card.state;
+    if (!Object.keys(sent).length) return [];
+    let before: Awaited<ReturnType<typeof previewEngine.renderState>>;
     try {
-      for (const [actionId, el] of Object.entries(sent)) {
-        if (el?.type !== "plain_text_input" || card.controls[actionId] !== "input" || actionId === click.actionId) continue;
+      before = await silently(() => previewEngine.renderState(card.source!, card.state));
+    } catch {
+      return [];
+    }
+    const types: Record<string, string> = {};
+    eachElement(before.output, (el) => void (types[el.action_id] = el.type));
+    const out: Carried[] = [];
+    for (const [actionId, el] of Object.entries(sent)) {
+      try {
+        const entry = before.actionMap?.[actionId];
+        if (actionId === click.actionId || entry?.kind !== "input" || types[actionId] !== el?.type) continue;
+        // The press carries every input's value; keep only those this user may change.
         const rule = ruleFor(card, { id: actionId, kind: "input" });
         if (!(await isAllowed(rule, click.user, card.owner, groupsFor(client), card.state))) continue;
-        const value = typeof el.value === "string" ? el.value : "";
-        state = (await silently(() => previewEngine.applyInteraction(card.source!, state, { actionId, value }))).state;
+        const target = entry.target.startsWith("$") ? entry.target : `$${entry.target}`;
+        out.push({ target, value: elementValue(el), type: el.type });
+      } catch (e) {
+        // Skip this value only; the others are still kept.
+        if (!opts.quiet) console.warn(`[slack-ui-kit] skipped typed value for ${actionId}:`, e);
       }
-    } catch {
-      return card;
+    }
+    return out;
+  }
+
+  /**
+   * The card with the text typed into its text boxes (plain_text_input, no dispatch_action) taken from the
+   * press: Slack sends every input's value along with a button press. Returns the card itself when nothing changed.
+   */
+  function withTyped(card: CardRecord, inputs: Carried[]): CardRecord {
+    const state = { ...card.state };
+    for (const i of inputs) {
+      if (i.type !== "plain_text_input") continue;
+      state[i.target] = typeof i.value === "string" ? i.value : "";
     }
     return JSON.stringify(state) === JSON.stringify(card.state) ? card : { ...card, state };
   }
@@ -548,23 +576,15 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
   async function requiredMet(
     card: CardRecord,
     click: Click,
-    payload: any,
-    client: SlackClient,
+    inputs: Carried[],
   ): Promise<{ met: boolean; base: CardRecord }> {
     if (!card.required?.length) return { met: true, base: card };
     let base = card;
     let state = card.state;
     if (card.kind === "openui" && card.source !== undefined) {
       try {
-        const sent: Record<string, any> = {};
-        for (const block of Object.values<any>(payload?.state?.values ?? {})) Object.assign(sent, block);
-        for (const [actionId, el] of Object.entries(sent)) {
-          if (card.controls[actionId] !== "input" || actionId === click.actionId) continue;
-          // The press carries every input's value; keep only those this user may change.
-          const rule = ruleFor(card, { id: actionId, kind: "input" });
-          if (!(await isAllowed(rule, click.user, card.owner, groupsFor(client), card.state))) continue;
-          state = (await silently(() => previewEngine.applyInteraction(card.source!, state, { actionId, value: elementValue(el) }))).state;
-        }
+        state = { ...state };
+        for (const i of inputs) state[i.target] = i.value;
         base = { ...card, state };
         const r = await silently(() =>
           click.submit
@@ -645,9 +665,10 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
           return { decision, done: decision.notify ? fire(event, card).then(() => result({ event })) : Promise.resolve(result()) };
         }
         // A button press carries the text typed into the message's text boxes; fold it in first.
-        let base = decision.kind === "button" && !submit ? await withTyped(card, read.click, payload, client) : card;
+        const carried = submit || (decision.kind !== "button" && !card.required?.length) ? [] : await carriedInputs(card, read.click, payload, client);
+        let base = decision.kind === "button" ? withTyped(card, carried) : card;
         if (decision.lock) {
-          const check = await requiredMet(base, read.click, payload, client);
+          const check = await requiredMet(base, read.click, carried);
           base = check.base;
           if (!check.met) {
             if (submit) {

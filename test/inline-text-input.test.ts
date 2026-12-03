@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSlackKit, type CardEvent } from "../src/index.js";
+import { freeze } from "../src/lock.js";
 import { buildPrompt } from "../src/openui/index.js";
 import { fakeClient } from "./helpers/fake-client.js";
 
@@ -156,5 +157,55 @@ go = Button("Abandon", Action([@Set($done, "yes")]))`;
     const res: any = await kit.handleAction(client, press(ts, "U1", { [boxId]: "ternary ok" }));
     expect(res.card.state.$reason).toBe("ternary ok");
     expect(res.card.state.$done).toBe("yes");
+  });
+
+  it("a long typed text keeps the lock summary sections within Slack's 3000 characters", async () => {
+    const { kit, client } = setup();
+    const { ts } = await kit.postCard(client, target, SRC, { owner: "U1", placeholder: false });
+    await kit.handleAction(client, press(ts, "U1", { t: "<".repeat(3000) }));
+    await new Promise((r) => setTimeout(r, 0));
+    const update = client.calls.filter((c) => c.method === "chat.update").pop()!.args;
+    const sections = update.blocks.filter((b: any) => b.type === "section");
+    expect(sections.length).toBeGreaterThan(0);
+    for (const b of sections) expect(b.text.text.length).toBeLessThanOrEqual(3000);
+    const summary = sections.find((b: any) => b.text.text.includes("&lt;"))!.text.text;
+    expect(summary.endsWith("&lt;…")).toBe(true);
+  });
+
+  it("freeze clips every input summary and never cuts inside an escape", () => {
+    const el = (value: string) => ({ type: "plain_text_input", action_id: "a", initial_value: value });
+    for (const value of ["x".repeat(3000), "<".repeat(3000), "a&".repeat(1600), "y".repeat(5000)]) {
+      const frozen = freeze([
+        { type: "input", label: { type: "plain_text", text: "L".repeat(2000) }, element: el(value) },
+        { type: "actions", elements: [{ ...el(value), placeholder: { type: "plain_text", text: "P" } }, { ...el(value), placeholder: { type: "plain_text", text: "Q" } }] },
+      ]);
+      for (const b of frozen) {
+        expect(b.text.text.length).toBeLessThanOrEqual(3000);
+        expect(b.text.text).not.toMatch(/&(l|lt|g|gt|a|am|amp)…/);
+      }
+    }
+  });
+
+  it("ignores typed text for an id that is another kind of control in the current render", async () => {
+    const { kit, client } = setup();
+    const src = `$n = 3\n$done = ""\nroot = Root([Actions([NumberInput("Points", $n), Button("Go", Action([@Set($done, "yes")]))])])`;
+    const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const button = Object.entries((await kit.render(src)).controls).find(([, k]) => k === "button")![0];
+    const res: any = await kit.handleAction(client, press(ts, "U1", { n: "<!channel>" }, button));
+    expect(res.decision.type).toBe("apply");
+    expect(res.card.state.$n).toBe(3);
+    expect(res.card.state.$done).toBe("yes");
+  });
+
+  it("applies several boxes by variable, so one apply cannot shift the next", async () => {
+    const { kit, client } = setup();
+    const src = `$a = ""\n$b = ""\n$done = ""\nroot = Root([Actions([TextInput("A", $a), TextInput("B", $b), Button("Go", Action([@Set($done, "yes")]))])])`;
+    const { ts } = await kit.postCard(client, target, src, { owner: "U1", placeholder: false, access: { lock: "never" } });
+    const controls = Object.entries((await kit.render(src)).controls);
+    const ids = controls.filter(([, k]) => k === "input").map(([id]) => id);
+    const button = controls.find(([, k]) => k === "button")![0];
+    expect(ids).toHaveLength(2);
+    const res: any = await kit.handleAction(client, press(ts, "U1", { [ids[0]!]: "one", [ids[1]!]: "two" }, button));
+    expect(res.card.state).toMatchObject({ $a: "one", $b: "two", $done: "yes" });
   });
 });
