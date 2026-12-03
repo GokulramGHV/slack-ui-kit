@@ -360,6 +360,18 @@ still works but their text is ignored. Text typed but not followed by a button
 press is not saved. Limits: 3000 characters, placeholder 150. A lock summary line
 is cut with an ellipsis to fit Slack's 3000-character section limit.
 
+## Order in an Actions row
+
+`Actions` draws its items in the order written. Earlier versions put every
+input (`NumberInput`, `SearchSelect`, a multi-select) after the button row, so
+`Actions([NumberInput(...), Button(...)])` drew the button first. Now an input
+listed before the buttons draws above them, and one listed after draws below.
+Buttons that sit next to each other still share one row; an input between
+buttons splits the row, so `[Go, TextInput, Stop]` is three blocks (row, input,
+row). Each piece is a block of its own, so a split row counts toward the 10
+blocks a `Container` may hold and the 50 blocks of a message. To keep the old
+look, write the inputs after the buttons.
+
 ## Message size
 
 Slack refuses a message whose blocks are too large (about 10 KB;
