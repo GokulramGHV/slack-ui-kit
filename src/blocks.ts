@@ -101,24 +101,28 @@ const cellChars = (c: Block): number => String(c.text ?? c.element?.text?.text ?
 
 const decode = (s: string): string => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const BOUNDARY = /[\s\p{P}\p{S}]/u;
+/** Whitespace, punctuation, symbols, or half of an astral code point (emoji). */
+const isBoundary = (ch: string): boolean => BOUNDARY.test(ch) || /[\ud800-\udfff]/.test(ch);
 const STYLE_NAMES: Record<string, string> = { "*": "bold", _: "italic", "~": "strike", "`": "code" };
 type Style = Record<string, true>;
 const textEl = (text: string, style?: Style): Block => (style ? { type: "text", text, style } : { type: "text", text });
 
-/** Splits plain text on :emoji: (not glued to a letter, digit or colon before it). */
+/** Splits plain text on :emoji: (not glued to a letter, digit or colon before it, unless the colon closed the previous emoji). */
 function emojiParts(s: string, style?: Style): Block[] {
   const out: Block[] = [];
-  const re = /:([A-Za-z0-9_+-]+):/g;
+  const re = /:([a-z0-9_+'-]+):/g;
   let last = 0;
+  let prevEnd = -1;
   for (let m = re.exec(s); m; m = re.exec(s)) {
     const prev = s[m.index - 1];
-    if (prev !== undefined && /[A-Za-z0-9:]/.test(prev)) {
+    if (prev !== undefined && /[A-Za-z0-9:]/.test(prev) && !(prev === ":" && m.index === prevEnd)) {
       re.lastIndex = m.index + 1;
       continue;
     }
     if (m.index > last) out.push(textEl(decode(s.slice(last, m.index)), style));
     out.push(style ? { type: "emoji", name: m[1], style } : { type: "emoji", name: m[1] });
     last = m.index + m[0].length;
+    prevEnd = last;
   }
   if (last < s.length) out.push(textEl(decode(s.slice(last)), style));
   return out;
@@ -136,12 +140,12 @@ function styledParts(s: string): Block[] {
   while (i < s.length) {
     const m = s[i];
     const name = STYLE_NAMES[m];
-    if (name && (i === 0 || BOUNDARY.test(s[i - 1]))) {
+    if (name && (i === 0 || isBoundary(s[i - 1]))) {
       let end = -1;
       for (let j = s.indexOf(m, i + 1); j !== -1; j = s.indexOf(m, j + 1)) {
         const body = s.slice(i + 1, j);
         const ok = body !== "" && (m === "`" || (body.trim() === body && !body.includes(m)));
-        if (ok && (j + 1 === s.length || BOUNDARY.test(s[j + 1]))) {
+        if (ok && (j + 1 === s.length || isBoundary(s[j + 1]))) {
           end = j;
           break;
         }
@@ -211,8 +215,9 @@ function table(
   for (const r of rows.slice(0, headers.length ? LIMITS.tableRows - 1 : LIMITS.tableRows)) {
     out.push((Array.isArray(r) ? r : []).slice(0, cols).map((c) => (rich && typeof c !== "number" && !(c && typeof c === "object") ? richCell(c == null ? "" : String(c)) : cell(typeof c === "object" && c ? "" : c))));
   }
-  const align = Array.isArray(opts.align) ? opts.align.slice(0, cols) : [];
-  const wrap = Array.isArray(opts.wrap) ? opts.wrap.slice(0, cols) : [];
+  const width = Math.min(cols, headers.length || out.reduce((n, r) => Math.max(n, r.length), 0));
+  const align = Array.isArray(opts.align) ? opts.align.slice(0, width) : [];
+  const wrap = Array.isArray(opts.wrap) ? opts.wrap.slice(0, width) : [];
   const lastSet = Math.max(align.length, wrap.reduce((n, w, i) => (w === true ? i + 1 : n), 0));
   const settings = Array.from({ length: lastSet }, (_, i) => ({
     align: ALIGNS.has(align[i] as string) ? align[i] : "left",

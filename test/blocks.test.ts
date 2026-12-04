@@ -238,3 +238,25 @@ describe("blocks.table rich and wrap", () => {
     expect(blocks.table(["a"], [], { align: ["center"] }).column_settings).toEqual([{ align: "center" }]);
   });
 });
+
+describe("richCell review fixes", () => {
+  const els = (t: string) => (blocks.richCell(t) as any).elements[0].elements;
+  it("matches back-to-back emoji but keeps 10:30:45 text", () => {
+    expect(els(":dot-green::dot-red:")).toEqual([{ type: "emoji", name: "dot-green" }, { type: "emoji", name: "dot-red" }]);
+    expect(els(":wave::skin-tone-3:")).toEqual([{ type: "emoji", name: "wave" }, { type: "emoji", name: "skin-tone-3" }]);
+    expect(els("10:30:45")).toEqual([{ type: "text", text: "10:30:45" }]);
+  });
+  it("treats an astral emoji as a boundary for styles", () => {
+    expect(els("🔥*hot*")).toEqual([{ type: "text", text: "🔥" }, { type: "text", text: "hot", style: { bold: true } }]);
+    expect(els("*hot*🔥")).toEqual([{ type: "text", text: "hot", style: { bold: true } }, { type: "text", text: "🔥" }]);
+  });
+  it("matches only lowercase emoji names", () => {
+    expect(els(":Foo:")).toEqual([{ type: "text", text: ":Foo:" }]);
+    expect(els(":don't:")).toEqual([{ type: "emoji", name: "don't" }]);
+  });
+  it("cuts column_settings to the real column count", () => {
+    expect(blocks.table(["a", "b"], [], { wrap: [false, true, true] }).column_settings).toEqual([{ align: "left" }, { align: "left", is_wrapped: true }]);
+    expect(blocks.table(["a"], [], { align: ["right", "center"] }).column_settings).toEqual([{ align: "right" }]);
+    expect(blocks.table([], [["x", "y"]], { wrap: [false, false, true] })).not.toHaveProperty("column_settings");
+  });
+});
