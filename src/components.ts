@@ -518,12 +518,22 @@ function messageInput(n: any, ctx: any): Block | undefined {
   };
 }
 
+/**
+ * A single picker (UserSelect or Select) written in Actions, as its own input block with dispatch_action, so a pick
+ * is saved at once, as it was in the row. Its name (OpenUI puts it in the placeholder) becomes the label above it.
+ */
+function pickerBlock(el: any): Block {
+  const name = typeof el?.placeholder?.text === "string" && el.placeholder.text.trim() ? el.placeholder.text.trim().slice(0, 150) : "Choose one";
+  return { type: "input", dispatch_action: true, label: { type: "plain_text", text: name }, element: el } as Block;
+}
+
 const stockActions = S.Actions as any;
 const stockActionItems: unknown[] = stockActions.props.shape.items.element.options;
 
 /**
  * Replaces OpenUI's Actions: the same row of controls, plus NumberInput, TextInput, TextArea and SearchSelect. Like
- * OpenUI's multi-selects, those get their own input block (with dispatch_action), in the order written.
+ * OpenUI's multi-selects, those and a single UserSelect or Select get their own full-width input block (with
+ * dispatch_action), in the order written.
  */
 export const Actions = defineBlockComponent({
   name: "Actions",
@@ -554,7 +564,14 @@ export const Actions = defineBlockComponent({
         }
       } else {
         for (const b of stockActions.component({ props: { ...props, items: [n] }, node, ctx }) as Block[]) {
-          if (b.type === "actions") row.push(...(b.elements ?? []).map(cleanPicker));
+          if (b.type === "actions") {
+            for (const el of (b.elements ?? []).map(cleanPicker)) {
+              // A single picker gets its own full-width input block, like the multi-selects: in an actions row
+              // Slack draws it only as wide as its text, which cuts off its placeholder and choice.
+              if (el?.type === "users_select" || el?.type === "static_select") input(pickerBlock(el));
+              else row.push(el);
+            }
+          }
           else input(b.type === "input" && (b as any).element ? ({ ...b, element: cleanPicker((b as any).element) } as Block) : b);
         }
       }

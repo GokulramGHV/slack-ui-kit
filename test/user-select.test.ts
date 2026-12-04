@@ -31,23 +31,38 @@ root = Root([Actions([f])])
 f = Form("Start", "Start", [UserSelect("Co-owner", $who), MultiUserSelect("Team", $team)], null, ["team"])`;
 
 describe("UserSelect in Actions", () => {
-  it("renders Slack's users_select in the row, with the documented shape", async () => {
+  it("renders Slack's users_select in its own full-width input block, above the buttons, saving on pick", async () => {
     const { kit } = setup();
     const r = await kit.render(ROW);
-    expect(r.blocks[0].elements[0]).toEqual({
-      type: "users_select",
-      action_id: "u",
-      placeholder: { type: "plain_text", text: "Co-owner" },
+    expect(r.blocks[0]).toEqual({
+      type: "input",
+      dispatch_action: true,
+      label: { type: "plain_text", text: "Co-owner" },
+      element: { type: "users_select", action_id: "u", placeholder: { type: "plain_text", text: "Co-owner" } },
     });
+    expect(r.blocks[1]).toMatchObject({ type: "actions", elements: [{ type: "button", action_id: "go" }] });
     expect(r.controls).toMatchObject({ u: "input", go: "button" });
+  });
+
+  it("a single Select in Actions also gets its own full-width input block", async () => {
+    const { kit } = setup();
+    const r: any = await kit.render(`$pick = "b"
+root = Root([Actions([s, Button("Go", Action([@Set($pick, "a")]))])])
+s = Select("Release PRs", $pick, [Option("a", "Rename"), Option("b", "Keep")])`);
+    expect(r.blocks[0].type).toBe("input");
+    expect(r.blocks[0].dispatch_action).toBe(true);
+    expect(r.blocks[0].label.text).toBe("Release PRs");
+    expect(r.blocks[0].element.type).toBe("static_select");
+    expect(r.blocks[0].element.initial_option.value).toBe("b");
+    expect(r.blocks[1].type).toBe("actions");
   });
 
   it("shows initial_user from state, and only a valid id", async () => {
     const { kit } = setup();
     const ok: any = await kit.render(ROW.replace('$who = ""', '$who = "U02ABC"'));
-    expect(ok.blocks[0].elements[0].initial_user).toBe("U02ABC");
+    expect(ok.blocks[0].element.initial_user).toBe("U02ABC");
     const bad: any = await kit.render(ROW.replace('$who = ""', '$who = "not an id"'));
-    expect(bad.blocks[0].elements[0].initial_user).toBeUndefined();
+    expect(bad.blocks[0].element.initial_user).toBeUndefined();
   });
 
   it("saves the picked id into state with no event by default; a cleared picker saves empty", async () => {
