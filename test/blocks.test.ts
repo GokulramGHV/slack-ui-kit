@@ -171,3 +171,70 @@ describe("empty table cells", () => {
     }
   });
 });
+
+describe("blocks.richCell", () => {
+  const els = (t: string) => (blocks.richCell(t) as any).elements[0].elements;
+  it("wraps in a rich_text section", () => {
+    expect(blocks.richCell("hi")).toEqual({ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "hi" }] }] });
+  });
+  it("parses user, channel, link and emoji tokens", () => {
+    expect(els("<@U123ABC>")).toEqual([{ type: "user", user_id: "U123ABC" }]);
+    expect(els("<#C123> <#C123|dev>")).toEqual([{ type: "channel", channel_id: "C123" }, { type: "text", text: " " }, { type: "channel", channel_id: "C123" }]);
+    expect(els("<https://x.io/a?b=1&amp;c=2|a &amp; b>")).toEqual([{ type: "link", url: "https://x.io/a?b=1&c=2", text: "a & b" }]);
+    expect(els("<mailto:a@b.co>")).toEqual([{ type: "link", url: "mailto:a@b.co" }]);
+    expect(els(":dot-green: ok")).toEqual([{ type: "emoji", name: "dot-green" }, { type: "text", text: " ok" }]);
+  });
+  it("parses styles", () => {
+    expect(els("*b* _i_ ~s~ `c`")).toEqual([
+      { type: "text", text: "b", style: { bold: true } },
+      { type: "text", text: " " },
+      { type: "text", text: "i", style: { italic: true } },
+      { type: "text", text: " " },
+      { type: "text", text: "s", style: { strike: true } },
+      { type: "text", text: " " },
+      { type: "text", text: "c", style: { code: true } },
+    ]);
+  });
+  it("handles a mixed cell", () => {
+    expect(els(":dot-green: *approved* <https://github.com/a/b/pull/1|#1> <@U05F0R81EN5>")).toEqual([
+      { type: "emoji", name: "dot-green" },
+      { type: "text", text: " " },
+      { type: "text", text: "approved", style: { bold: true } },
+      { type: "text", text: " " },
+      { type: "link", url: "https://github.com/a/b/pull/1", text: "#1" },
+      { type: "text", text: " " },
+      { type: "user", user_id: "U05F0R81EN5" },
+    ]);
+  });
+  it("decodes escaped data and never parses it as a tag", () => {
+    expect(els("a &lt;b&gt; c")).toEqual([{ type: "text", text: "a <b> c" }]);
+    expect(els("&lt;@U123ABC&gt; &amp;amp;")).toEqual([{ type: "text", text: "<@U123ABC> &amp;" }]);
+  });
+  it("keeps snake_case and unmatched markers literal", () => {
+    expect(els("snake_case_name and a_b")).toEqual([{ type: "text", text: "snake_case_name and a_b" }]);
+    expect(els("*open and 2 * 3 * 4")).toEqual([{ type: "text", text: "*open and 2 * 3 * 4" }]);
+    expect(els("12:30:45")).toEqual([{ type: "text", text: "12:30:45" }]);
+  });
+  it("uses one space for an empty cell and never throws", () => {
+    expect(els("")).toEqual([{ type: "text", text: " " }]);
+    expect(els("  ")).toEqual([{ type: "text", text: " " }]);
+    expect(() => blocks.richCell(undefined as any)).not.toThrow();
+    expect(() => blocks.richCell("<@><#><https://|>`*_~:: <" as any)).not.toThrow();
+  });
+});
+
+describe("blocks.table rich and wrap", () => {
+  it("makes string cells rich, leaving header and numbers alone", () => {
+    const t = blocks.table(["a", "b"], [["*x*", 3]], { rich: true });
+    expect(t.rows[0][0].type).toBe("rich_text");
+    expect(t.rows[1][0].elements[0].elements[0]).toEqual({ type: "text", text: "x", style: { bold: true } });
+    expect(t.rows[1][1]).toEqual({ type: "raw_number", value: 3, text: "3" });
+    expect(blocks.table(["a"], [["*x*"]], { rich: false }).rows[1][0]).toEqual({ type: "raw_text", text: "*x*" });
+  });
+  it("fills column_settings with objects and no nulls", () => {
+    expect(blocks.table(["a", "b", "c"], [], { wrap: [false, false, true] }).column_settings).toEqual([{ align: "left" }, { align: "left" }, { align: "left", is_wrapped: true }]);
+    expect(blocks.table(["a", "b", "c"], [], { align: ["right"], wrap: [false, true] }).column_settings).toEqual([{ align: "right" }, { align: "left", is_wrapped: true }]);
+    expect(blocks.table(["a", "b"], [], { wrap: [false, false] })).not.toHaveProperty("column_settings");
+    expect(blocks.table(["a"], [], { align: ["center"] }).column_settings).toEqual([{ align: "center" }]);
+  });
+});

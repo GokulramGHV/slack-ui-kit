@@ -99,19 +99,126 @@ function cell(c: Cell): Block {
 
 const cellChars = (c: Block): number => String(c.text ?? c.element?.text?.text ?? "").length;
 
+const decode = (s: string): string => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const BOUNDARY = /[\s\p{P}\p{S}]/u;
+const STYLE_NAMES: Record<string, string> = { "*": "bold", _: "italic", "~": "strike", "`": "code" };
+type Style = Record<string, true>;
+const textEl = (text: string, style?: Style): Block => (style ? { type: "text", text, style } : { type: "text", text });
+
+/** Splits plain text on :emoji: (not glued to a letter, digit or colon before it). */
+function emojiParts(s: string, style?: Style): Block[] {
+  const out: Block[] = [];
+  const re = /:([A-Za-z0-9_+-]+):/g;
+  let last = 0;
+  for (let m = re.exec(s); m; m = re.exec(s)) {
+    const prev = s[m.index - 1];
+    if (prev !== undefined && /[A-Za-z0-9:]/.test(prev)) {
+      re.lastIndex = m.index + 1;
+      continue;
+    }
+    if (m.index > last) out.push(textEl(decode(s.slice(last, m.index)), style));
+    out.push(style ? { type: "emoji", name: m[1], style } : { type: "emoji", name: m[1] });
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) out.push(textEl(decode(s.slice(last)), style));
+  return out;
+}
+
+/** Plain text (no tags) to elements: simple one-level *bold* _italic_ ~strike~ `code` spans, then emoji. */
+function styledParts(s: string): Block[] {
+  const out: Block[] = [];
+  let plain = "";
+  const flush = () => {
+    if (plain) out.push(...emojiParts(plain));
+    plain = "";
+  };
+  let i = 0;
+  while (i < s.length) {
+    const m = s[i];
+    const name = STYLE_NAMES[m];
+    if (name && (i === 0 || BOUNDARY.test(s[i - 1]))) {
+      let end = -1;
+      for (let j = s.indexOf(m, i + 1); j !== -1; j = s.indexOf(m, j + 1)) {
+        const body = s.slice(i + 1, j);
+        const ok = body !== "" && (m === "`" || (body.trim() === body && !body.includes(m)));
+        if (ok && (j + 1 === s.length || BOUNDARY.test(s[j + 1]))) {
+          end = j;
+          break;
+        }
+        if (!ok) break;
+      }
+      if (end !== -1) {
+        flush();
+        const body = s.slice(i + 1, end);
+        out.push(...(m === "`" ? [textEl(decode(body), { code: true })] : emojiParts(body, { [name]: true })));
+        i = end + 1;
+        continue;
+      }
+    }
+    plain += m;
+    i++;
+  }
+  flush();
+  return out;
+}
+
+const CELL_TAG = /<@([A-Z0-9]+)(?:\|[^>]*)?>|<#([A-Z0-9]+)(?:\|[^>]*)?>|<((?:https?:\/\/|mailto:)[^|>\s]+)(?:\|([^>]*))?>/g;
+
+/**
+ * A rich_text table cell from Slack mrkdwn: links, @mentions, #channels, :emoji: and simple
+ * *bold* _italic_ ~strike~ `code`. Tags are parsed before entities are decoded, so `&lt;b&gt;` in
+ * data shows as `<b>` and is never a tag. Never throws.
+ */
+export function richCell(input: string): Block {
+  const s = input == null ? "" : String(input);
+  const elements: Block[] = [];
+  let last = 0;
+  for (const m of s.matchAll(CELL_TAG)) {
+    if (m.index! > last) elements.push(...styledParts(s.slice(last, m.index)));
+    if (m[1]) elements.push({ type: "user", user_id: m[1] });
+    else if (m[2]) elements.push({ type: "channel", channel_id: m[2] });
+    else {
+      const label = m[4] ? decode(m[4]) : "";
+      elements.push({ type: "link", url: m[3].replace(/&amp;/g, "&"), ...(label ? { text: label } : {}) });
+    }
+    last = m.index! + m[0].length;
+  }
+  if (last < s.length) elements.push(...styledParts(s.slice(last)));
+  const merged: Block[] = [];
+  for (const e of elements) {
+    const p = merged[merged.length - 1];
+    if (e.type === "text" && !e.style && p?.type === "text" && !p.style) p.text += e.text;
+    else merged.push(e);
+  }
+  const blank = !merged.length || (merged.every((e) => e.type === "text") && merged.every((e) => String(e.text).trim() === ""));
+  return { type: "rich_text", elements: [{ type: "rich_text_section", elements: blank ? [textEl(EMPTY_CELL_TEXT)] : merged }] };
+}
+
 /**
  * Slack's table block. Matches OpenUI's own Table (bold header row, text
- * cells), and adds number cells and per-column alignment.
+ * cells), and adds number cells, per-column alignment, wrapped columns and
+ * (with `rich`) string cells parsed as Slack mrkdwn into rich_text cells.
  */
-function table(headers: readonly string[], rows: readonly (readonly Cell[])[], opts: { align?: readonly Align[] } = {}): Block {
+function table(
+  headers: readonly string[],
+  rows: readonly (readonly Cell[])[],
+  opts: { align?: readonly Align[]; wrap?: readonly boolean[]; rich?: boolean } = {},
+): Block {
   const cols = LIMITS.tableColumns;
   const out: Block[][] = [];
   if (headers.length) out.push(headers.slice(0, cols).map((h) => boldText(String(h ?? ""))));
+  const rich = opts.rich === true;
   for (const r of rows.slice(0, headers.length ? LIMITS.tableRows - 1 : LIMITS.tableRows)) {
-    out.push((Array.isArray(r) ? r : []).slice(0, cols).map((c) => cell(typeof c === "object" && c ? "" : c)));
+    out.push((Array.isArray(r) ? r : []).slice(0, cols).map((c) => (rich && typeof c !== "number" && !(c && typeof c === "object") ? richCell(c == null ? "" : String(c)) : cell(typeof c === "object" && c ? "" : c))));
   }
-  const align = Array.isArray(opts.align) && opts.align.length ? { column_settings: opts.align.slice(0, cols).map((a) => ({ align: ALIGNS.has(a) ? a : "left" })) } : {};
-  return { type: "table", ...align, rows: out };
+  const align = Array.isArray(opts.align) ? opts.align.slice(0, cols) : [];
+  const wrap = Array.isArray(opts.wrap) ? opts.wrap.slice(0, cols) : [];
+  const lastSet = Math.max(align.length, wrap.reduce((n, w, i) => (w === true ? i + 1 : n), 0));
+  const settings = Array.from({ length: lastSet }, (_, i) => ({
+    align: ALIGNS.has(align[i] as string) ? align[i] : "left",
+    ...(wrap[i] === true ? { is_wrapped: true } : {}),
+  }));
+  return { type: "table", ...(settings.length ? { column_settings: settings } : {}), rows: out };
 }
 
 /**
@@ -262,4 +369,4 @@ function alert(text: string, level?: AlertLevel): Block {
   return { type: "alert", ...(level && ALERT_LEVELS.has(level) ? { level } : {}), text: mrkdwn(String(text ?? "")) };
 }
 
-export const blocks = { plan, taskCard, richText, table, dataTable, card, carousel, container, layout, feedback, tags, alert };
+export const blocks = { plan, taskCard, richText, richCell, table, dataTable, card, carousel, container, layout, feedback, tags, alert };

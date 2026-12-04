@@ -435,7 +435,7 @@ returning whether a row changed. `MemoryCardStore` is for tests and simple bots.
 | --- | --- | --- |
 | Plan | `Plan(title, [TaskCard...])` | up to 50 tasks |
 | TaskCard | `TaskCard(title, status, details?, output?, [Source(label, url)]?)` | pending, in_progress, complete, error; alone and pending, it posts as a one-task Plan |
-| Table | `Table(headers, rows, align?)` | number cells, `["left", "right"]` |
+| Table | `Table(headers, rows, align?, rich?, wrap?)` | number cells, `["left", "right"]`; `rich` true parses text cells as Slack markup (links, mentions, emoji, bold, italic, code); `wrap` is a boolean per column |
 | DataTable | `DataTable(caption, headers, rows, pageSize?)` | cells: text, number, Button; messages only |
 | Card | `Card(title, body?, [Button...]?, subtitle?, subtext?, icon?)` | up to 3 buttons (more fails the render); `icon` is an http(s) image URL (anything else is left out); title and subtitle clip at 150 characters, body and subtext at 200, and a clip never splits a `<@U…>` mention, a `<link|label>` or a `:emoji:` |
 | Actions | `Actions([Button, Form, NumberInput, TextInput, TextArea, SearchSelect, ...])` | blocks in the order written: consecutive buttons share one row. A `Form` in the row puts its open-form button there, so a row can be `[Edit details, Cancel, Create]`; the form still opens its modal on click. `NumberInput`, `TextInput`, `TextArea` and `SearchSelect` (and multi-selects) get their own input block where they are written, so a box written before the buttons shows above them and one written after shows below; the row splits around it |

@@ -57,6 +57,28 @@ t = Table(["Repo", "Commits"], [["api", 12], ["ui", 3]], ["left", "right"])`)) a
   });
 });
 
+describe("Table rich and wrap", () => {
+  it("renders rich cells and wrapped columns", async () => {
+    const [t] = (await render(`root = Root([t])
+t = Table(["#", "Repo", "Status"], [[1, "*api* <https://x/1|#1>", ":dot-green: deployed"]], ["right", "left", "left"], true, [false, true, false])`)) as any[];
+    expect(t.column_settings).toEqual([{ align: "right" }, { align: "left", is_wrapped: true }, { align: "left" }]);
+    expect(t.rows[1][0]).toEqual({ type: "raw_number", value: 1, text: "1" });
+    expect(t.rows[1][1].elements[0].elements).toEqual([
+      { type: "text", text: "api", style: { bold: true } },
+      { type: "text", text: " " },
+      { type: "link", url: "https://x/1", text: "#1" },
+    ]);
+    expect(t.rows[1][2].elements[0].elements[0]).toEqual({ type: "emoji", name: "dot-green" });
+  });
+
+  it("accepts null for rich and wrap", async () => {
+    const [t] = (await render(`root = Root([t])
+t = Table(["a"], [["*x*"]], null, null, null)`)) as any[];
+    expect(t).not.toHaveProperty("column_settings");
+    expect(t.rows[1][0]).toEqual({ type: "raw_text", text: "*x*" });
+  });
+});
+
 describe("DataTable", () => {
   const SRC = `root = Root([dt])
 $repo = ""

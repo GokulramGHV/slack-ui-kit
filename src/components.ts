@@ -79,17 +79,19 @@ const isElement = (n: any) => !!n && typeof n === "object" && n.type === "elemen
 export const Table = defineBlockComponent({
   name: "Table",
   description:
-    'A table. headers are the column titles; rows is an array of rows, each an array of cells (text, or numbers for numeric columns). Optional align: one of "left", "center", "right" per column. e.g. Table(["Title", "Points"], [["Fix login", 3], ["Write docs", 1]], ["left", "right"]).',
+    'A table. headers are the column titles; rows is an array of rows, each an array of cells (text, or numbers for numeric columns). Optional align: one of "left", "center", "right" per column. e.g. Table(["Title", "Points"], [["Fix login", 3], ["Write docs", 1]], ["left", "right"]). Optional rich (true): text cells use Slack markup (<https://x|label> links, <@U123> mentions, :emoji:, *bold*, _italic_, `code`); optional wrap: true per column to wrap long text. e.g. Table(["Repo", "Status"], [["*api* <https://x/1|#1>", ":dot-green: deployed"]], ["left", "left"], true, [false, true]).',
   props: z.object({
     headers: z.array(z.string()),
     rows: z.array(z.array(z.union([z.string(), z.number()]))),
     align: z.array(z.string()).nullable().optional(),
+    rich: z.boolean().nullable().optional(),
+    wrap: z.array(z.boolean()).nullable().optional(),
   }),
   render: ({ props }) => {
     const headers = (props.headers ?? []).map(text);
     const rows = (props.rows ?? []).map((r: any) => (Array.isArray(r) ? r : []).map((c: any) => (typeof c === "number" ? c : text(c))));
     if (!headers.length && !rows.length) return [];
-    return [blocks.table(headers, rows, { align: (props.align ?? undefined) as Align[] | undefined })];
+    return [blocks.table(headers, rows, { align: (props.align ?? undefined) as Align[] | undefined, wrap: props.wrap ?? undefined, rich: props.rich === true })];
   },
 });
 
