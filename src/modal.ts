@@ -14,27 +14,50 @@ const noOptions = (f: Field) => (f.kind === "select" || f.kind === "multiselect"
 const SECTION_MAX = 3000;
 const CUT_NOTE = "Text cut, see the ticket for the rest.";
 
+/** Number of ``` fences in a text. */
+const fences = (t: string) => (t.match(/```/g) ?? []).length;
+
+/** Where to cut `rest` (longer than `limit`): a blank line in the second half of the window, else a newline, else a space, else mid-word. Never inside a `<...>` token or a surrogate pair. */
+function cutPoint(rest: string, limit: number): number {
+  const window = rest.slice(0, limit + 1); // the char after the window may itself be the separator
+  let at = window.lastIndexOf("\n\n");
+  if (at < limit / 2) at = window.lastIndexOf("\n");
+  if (at <= 0) at = window.lastIndexOf(" ");
+  if (at <= 0) {
+    at = limit;
+    const c = rest.charCodeAt(at - 1);
+    if (c >= 0xd800 && c <= 0xdbff) at--;
+  }
+  // Do not cut inside a <mention|link|date> token that closes later.
+  const head = rest.slice(0, at);
+  const open = head.lastIndexOf("<");
+  if (open > 0 && open > head.lastIndexOf(">") && /^<[^\s<>]/.test(rest.slice(open)) && rest.indexOf(">", at) !== -1 && rest.indexOf(">", at) - open <= limit / 2) at = open;
+  return at;
+}
+
 /**
- * Split text into pieces of at most `max` characters. Each cut falls at a blank line when there is one in
- * reach, else at a newline, else at a space; only text with none of those is cut mid-word (never inside a
- * surrogate pair). Whitespace at a cut is dropped and empty pieces are skipped.
+ * Split text into pieces of at most `max` characters. Each cut falls at a blank line (when in the second half of
+ * the piece), else a newline, else a space; only text with none of those is cut mid-word (never inside a surrogate
+ * pair or a `<...>` link). A ``` code block left open at a cut is closed there and reopened at the start of the next
+ * piece. Whitespace at a cut is dropped and empty pieces are skipped.
  */
 export function splitText(text: string, max = SECTION_MAX): string[] {
   const out: string[] = [];
   let rest = text.replace(/\r\n?/g, "\n").trim();
   while (rest.length > max) {
-    const window = rest.slice(0, max + 1); // the char after the window may itself be the separator
-    let at = Math.max(window.lastIndexOf("\n\n"), 0);
-    if (at === 0) at = Math.max(window.lastIndexOf("\n"), 0);
-    if (at === 0) at = Math.max(window.lastIndexOf(" "), 0);
-    if (at === 0) {
-      at = max;
-      const c = rest.charCodeAt(at - 1);
-      if (c >= 0xd800 && c <= 0xdbff) at--;
+    let at = cutPoint(rest, max);
+    let odd = fences(rest.slice(0, at)) % 2 === 1;
+    // Closing the block needs room for "\n```": cut again, shorter.
+    if (odd) {
+      at = cutPoint(rest, max - 4);
+      odd = fences(rest.slice(0, at)) % 2 === 1;
     }
     const piece = rest.slice(0, at).trim();
-    if (piece) out.push(piece);
     rest = rest.slice(at).trim();
+    if (odd) {
+      out.push(`${piece}\n\`\`\``);
+      rest = `\`\`\`\n${rest}`;
+    } else if (piece) out.push(piece);
   }
   if (rest) out.push(rest);
   return out;

@@ -100,18 +100,14 @@ export function readOnlyIds(forms: Record<string, unknown> | undefined): Readonl
   return new Set(Object.entries(forms ?? {}).filter(([, spec]) => isReadOnlySpec(spec)).map(([id]) => `form:${id}`));
 }
 
-/** Ids of controls that survive a freeze; set for the duration of one freeze() call. */
-let live: ReadonlySet<string> = new Set();
-const isLive = (el: any) => el?.type === "button" && typeof el.action_id === "string" && live.has(el.action_id);
-
 /** One block with its live controls replaced. May return zero, one or two blocks. */
-function freezeBlock(block: Block): Block[] {
+function freezeBlock(block: Block, live: ReadonlySet<string>): Block[] {
   switch (block.type) {
     case "actions": {
       const keep: Block[] = [];
       const lines: string[] = [];
       for (const el of block.elements ?? []) {
-        if (isLink(el) || isLive(el)) keep.push(el);
+        if (isLink(el) || (el?.type === "button" && live.has(el.action_id))) keep.push(el);
         else {
           const value = chosen(el);
           if (value !== undefined) lines.push(line(plain(el.placeholder), value));
@@ -135,9 +131,9 @@ function freezeBlock(block: Block): Block[] {
       return [links.length ? { ...rest, actions: links } : rest];
     }
     case "carousel":
-      return [{ ...block, elements: (block.elements ?? []).flatMap(freezeBlock) }];
+      return [{ ...block, elements: (block.elements ?? []).flatMap((b: Block) => freezeBlock(b, live)) }];
     case "container":
-      return [{ ...block, child_blocks: (block.child_blocks ?? []).flatMap(freezeBlock) }];
+      return [{ ...block, child_blocks: (block.child_blocks ?? []).flatMap((b: Block) => freezeBlock(b, live)) }];
     case "layout":
       // A layout item holds one block, so keep the frozen block itself and drop any "chosen" line.
       return [
@@ -146,7 +142,7 @@ function freezeBlock(block: Block): Block[] {
           rows: (block.rows ?? []).map((r: Block) => ({
             ...r,
             items: (r.items ?? []).flatMap((it: Block) => {
-              const [first] = freezeBlock(it.block ?? {});
+              const [first] = freezeBlock(it.block ?? {}, live);
               return first ? [{ ...it, block: first }] : [];
             }),
           })),
@@ -168,13 +164,7 @@ function freezeBlock(block: Block): Block[] {
 
 /** Blocks with every live control replaced by what was chosen. Link buttons and feedback stay. */
 export function freeze(blocks: readonly Block[], keep: ReadonlySet<string> = new Set()): Block[] {
-  const outer = live;
-  live = keep;
-  try {
-    return blocks.flatMap(freezeBlock);
-  } finally {
-    live = outer;
-  }
+  return blocks.flatMap((b) => freezeBlock(b, keep));
 }
 
 /**

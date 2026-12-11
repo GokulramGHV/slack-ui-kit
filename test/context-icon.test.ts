@@ -40,6 +40,22 @@ describe("Context with an icon", () => {
   });
 });
 
+describe("Context image limits and Details label", () => {
+  it("cuts alt_text to 2000 and drops an image whose url is over 3000", async () => {
+    const el = await ctx(`Context("hi", "https://x.test/a.png", "${"a".repeat(3000)}")`);
+    expect(el[0].alt_text).toHaveLength(2000);
+    expect(await ctx(`Context("hi", "https://x.test/${"u".repeat(3000)}", "alt")`)).toEqual([{ type: "mrkdwn", text: "hi" }]);
+  });
+
+  it("cuts a Details label without leaving half an emoji", async () => {
+    const label = `x${"y".repeat(73)}😀😀`;
+    const r = await engine.renderState(`root = Root([Actions([Details("${label}", "T", "b")])])`, {});
+    const t = (r.output[0] as any).elements[0].text.text as string;
+    expect(t.length).toBeLessThanOrEqual(75);
+    expect(/[\ud800-\udbff]$/.test(t)).toBe(false);
+  });
+});
+
 describe("Container title cap", () => {
   it("cuts a long title to 150 characters ending in an ellipsis, in a render and in raw blocks", async () => {
     const long = "T".repeat(300);

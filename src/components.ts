@@ -316,7 +316,7 @@ export const Details = defineBlockComponent({
     const id = ctx.idFor(node, "form");
     const label = text(props.label).trim() || "Details";
     ctx.registerForm(id, { title: text(props.title), submit: "", fields: [], readOnly: true, body: text(props.body) } as any);
-    return [{ type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: label.slice(0, 75) }, action_id: `form:${id}` }] }];
+    return [{ type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: clipTo(label, 75) }, action_id: `form:${id}` }] }];
   },
 });
 
@@ -338,10 +338,12 @@ export const Context = defineBlockComponent({
   }),
   render: ({ props }) => {
     const p = props as any;
+    // Slack takes an image_url of at most 3000 characters and an alt_text of at most 2000; a longer URL leaves the image out.
+    const icon = (url: string, alt: string): Block[] => (url.length > 3000 ? [] : [{ type: "image", image_url: url, alt_text: clipTo(alt, 2000) }]);
     const icons: Block[] = Array.isArray(p.imageUrl)
-      ? p.imageUrl.slice(0, 9).map((img: any) => ({ type: "image", image_url: text(img?.props?.url), alt_text: text(img?.props?.alt) || "image" }))
+      ? p.imageUrl.slice(0, 9).flatMap((img: any) => icon(text(img?.props?.url), text(img?.props?.alt) || "image"))
       : isHttps(p.imageUrl)
-        ? [{ type: "image", image_url: p.imageUrl.trim(), alt_text: optional(p.imageAlt)?.trim() || "icon" }]
+        ? icon(p.imageUrl.trim(), optional(p.imageAlt)?.trim() || "icon")
         : [];
     return [{ type: "context", elements: [...icons, { type: "mrkdwn", text: text(p.text) }] }];
   },
