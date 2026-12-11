@@ -66,8 +66,9 @@ export function splitText(text: string, max = SECTION_MAX): string[] {
       odd = fences(rest.slice(0, at)) % 2 === 1;
     }
     // Defensive: a cut must consume real text past a reopened fence, or the loop could stall.
+    // Cut at max - 4, so a fence closed after the piece still fits in max.
     if (at < MIN_CUT) {
-      at = hard(limit);
+      at = hard(max - 4);
       odd = fences(rest.slice(0, at)) % 2 === 1;
     }
     const piece = rest.slice(0, at).trim();

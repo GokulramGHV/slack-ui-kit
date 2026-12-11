@@ -109,6 +109,13 @@ root = Root([Container("Draft", [Actions([Button("Create", Action([@Set($done, "
 });
 
 describe("splitText keeps markup whole", () => {
+  it("never goes over 3000 when a hard cut leaves a code block open", () => {
+    const parts = splitText("ab <https://x|a b>```" + "y".repeat(4000));
+    expect(Math.max(...parts.map((p) => p.length))).toBeLessThanOrEqual(3000);
+    // The input never closes its block, so only the sections before the last must be balanced.
+    for (const p of parts.slice(0, -1)) expect((p.match(/```/g) ?? []).length % 2).toBe(0);
+  }, 2000);
+
   it("closes and reopens a code block at a cut", () => {
     const code = Array.from({ length: 400 }, (_, i) => `line ${i} of the log output`).join("\n");
     const parts = splitText(`intro\n\`\`\`\n${code}\n\`\`\`\nafter`);
