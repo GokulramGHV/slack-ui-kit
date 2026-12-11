@@ -4,6 +4,9 @@ import type { Block } from "./sanitize.js";
 /** An OpenUI form spec, saved so a form opens without rendering again. */
 export type FormSpec = RenderResult<unknown>["forms"][string];
 
+/** A Details spec: a form-like spec that opens a read-only modal with `body` and has no fields or submit. */
+export const isReadOnlySpec = (spec: unknown): spec is FormSpec & { readOnly: true; body: string } => !!spec && typeof spec === "object" && (spec as any).readOnly === true;
+
 /**
  * Who may use a control. `stateUser` names a key in the card's state ($state
  * variable, with or without the dollar sign); only the Slack user whose id is

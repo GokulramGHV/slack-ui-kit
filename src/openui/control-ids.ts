@@ -40,7 +40,7 @@ const bits = (n: number, width: number) => n.toString(2).padStart(width, "0").re
 const unbits = (s: string) => parseInt(s.replace(new RegExp(ZERO, "g"), "0").replace(new RegExp(ONE, "g"), "1"), 2);
 const MARKERS = new RegExp(`[${START}${END}]`, "g");
 
-const CONTROL_STATEMENT = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(Button|Form)\(\s*"/;
+const CONTROL_STATEMENT = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(Button|Form|Details)\(\s*"/;
 const GENERATED_ID = /^(el|form)_\d+$/;
 const GENERATED_BUTTON = /^el_\d+$/;
 const GENERATED_FORM = /^form_\d+$/;
@@ -159,7 +159,7 @@ export function tagButtons(original: string, nonce = randomInt(2 ** NONCE_BITS))
     const lit = wholeLiteral(source, open);
     if (!lit) continue;
     inserts.push({ at: open + 1, tag: START + bits(nonce, NONCE_BITS) + bits(buttons.length, INDEX_BITS) + END });
-    buttons.push({ name: m[1]!, label: lit.text, kind: m[2] === "Form" ? "form" : "button" });
+    buttons.push({ name: m[1]!, label: lit.text, kind: m[2] === "Button" ? "button" : "form" });
   }
   let out = source;
   for (const { at, tag } of inserts.reverse()) out = out.slice(0, at) + tag + out.slice(at);

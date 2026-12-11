@@ -33,6 +33,7 @@ export const LIMITS = {
   cardActions: 3,
   carouselCards: 10,
   containerChildren: 10,
+  containerTitle: 150,
   layoutRows: 5,
   layoutItems: 3,
   cardTitle: 150,
@@ -319,7 +320,7 @@ function container(
 ): Block {
   return {
     type: "container",
-    title: plainText(String(title ?? "")),
+    title: plainText(clipTo(String(title ?? ""), LIMITS.containerTitle)),
     ...(opts.width && CONTAINER_WIDTHS.has(opts.width) ? { width: opts.width } : {}),
     ...(opts.collapsible ? { is_collapsible: true } : {}),
     ...(opts.collapsible && opts.collapsed ? { default_collapsed: true } : {}),

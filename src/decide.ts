@@ -1,7 +1,7 @@
 import { inputValue, viewValues as openuiViewValues } from "@openuidev/channels/slack";
 import { USER_ID } from "./ids.js";
 import { isAllowed, refusalText, ruleFor, type GroupResolver } from "./access.js";
-import type { CardRecord, ControlKind, Rule } from "./types.js";
+import { isReadOnlySpec, type CardRecord, type ControlKind, type Rule } from "./types.js";
 
 /** One click or form submit, read from a Slack payload. */
 export type Click = {
@@ -50,6 +50,14 @@ export async function decide(click: Click, card: CardRecord, ctx: DecideContext 
   if (click.url) return { type: "ignore", click, reason: "link" };
   const kind = card.controls[click.actionId];
   if (!kind) return { type: "ignore", click, reason: "unknown-control" };
+  if (kind === "form") {
+    // Details: a read-only modal anyone may open, on any card, locked or not. It sends nothing and changes nothing.
+    const spec = card.forms[click.actionId.slice("form:".length)];
+    if (isReadOnlySpec(spec)) {
+      if (click.submit) return { type: "ignore", click, reason: "unknown-control" };
+      return { type: "open-form", click, formId: click.actionId.slice("form:".length) };
+    }
+  }
   if (card.locked && kind !== "feedback") return { type: "locked", click };
   const rule = ruleFor(card, { id: click.actionId, kind });
   // card.state is the state before this click's own changes, so a click can't name who may act.

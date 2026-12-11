@@ -15,7 +15,7 @@ import { applyDecision, blocksOf, lockInfoFor, newOpenUICard } from "./apply.js"
 import { controlsFromBlocks, eachElement, controlsFromRender, stateLabelsFromRender } from "./controls.js";
 import { clickFromAction, clickFromSubmission, decide, elementValue, type Click, type Decision } from "./decide.js";
 import { slackGroupResolver } from "./groups.js";
-import { lockedBlocks } from "./lock.js";
+import { lockedBlocks, readOnlyIds } from "./lock.js";
 import { createCardEngine, type CardEngine, type Render } from "./openui/engine.js";
 import { CardLimitError, CardPlacementError } from "./openui/placement.js";
 import { extendLibrary, type ComponentChanges, type SlackLibrary } from "./openui/library.js";
@@ -773,7 +773,7 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
       next = {
         ...rest,
         locked: failed,
-        blocks: sanitize(lockedBlocks(card.blocks, failed, { note: messages.failedAfterLock })),
+        blocks: sanitize(lockedBlocks(card.blocks, failed, { note: messages.failedAfterLock, keep: readOnlyIds(card.forms) })),
         version: claim.version + 1,
       };
     }
@@ -815,7 +815,7 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
       const closed: CardRecord = {
         ...card,
         locked: lock,
-        blocks: sanitize(lockedBlocks(card.blocks, lock, { closedNote: opts.note })),
+        blocks: sanitize(lockedBlocks(card.blocks, lock, { closedNote: opts.note, keep: readOnlyIds(card.forms) })),
         version: card.version + 1,
       };
       if (!(await store.put(closed, card.version))) continue;
@@ -848,7 +848,7 @@ export function createSlackKit(opts: SlackKitOptions = {}): SlackKit {
       const lock = card.locked;
       const blocks = lock
         ? sanitize(
-            lockedBlocks(open, lock, lock.note !== undefined ? { closedNote: lock.note } : { note: lock.afterNote }),
+            lockedBlocks(open, lock, { ...(lock.note !== undefined ? { closedNote: lock.note } : { note: lock.afterNote }), keep: readOnlyIds(r.forms) }),
           )
         : open;
       const { finishing: _stale, ...kept } = card;

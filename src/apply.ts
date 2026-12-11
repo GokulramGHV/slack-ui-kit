@@ -1,7 +1,7 @@
 import { isChartPlaceholder } from "@openuidev/channels/slack";
 import { controlsFromRender } from "./controls.js";
 import type { Decision } from "./decide.js";
-import { lockedBlocks } from "./lock.js";
+import { lockedBlocks, readOnlyIds } from "./lock.js";
 import type { CardEngine, Render } from "./openui/engine.js";
 import { sanitize, type Block } from "./sanitize.js";
 import type { Access, CardRecord, LockInfo } from "./types.js";
@@ -76,7 +76,7 @@ export async function applyDecision(
   }
   if (decision.lock) {
     const lock = opts.lock ?? lockInfoFor(decision, now);
-    next = { ...next, locked: lock, blocks: sanitize(lockedBlocks(next.blocks, lock)) };
+    next = { ...next, locked: lock, blocks: sanitize(lockedBlocks(next.blocks, lock, { keep: readOnlyIds(next.forms) })) };
   }
   return next;
 }

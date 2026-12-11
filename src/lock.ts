@@ -1,5 +1,5 @@
 import type { Block } from "./sanitize.js";
-import type { LockInfo } from "./types.js";
+import { isReadOnlySpec, type LockInfo } from "./types.js";
 
 const plain = (o: any): string | undefined => (typeof o?.text === "string" ? o.text : undefined);
 const md = (text: string) => ({ type: "mrkdwn", text });
@@ -95,6 +95,15 @@ export function dateToken(iso: string): string {
 const label = (el: any) => plain(el?.text) ?? "";
 const isLink = (el: any) => el?.type === "button" && !!el.url;
 
+/** Action ids that stay live on a locked card: the open buttons of Details (read-only forms). */
+export function readOnlyIds(forms: Record<string, unknown> | undefined): ReadonlySet<string> {
+  return new Set(Object.entries(forms ?? {}).filter(([, spec]) => isReadOnlySpec(spec)).map(([id]) => `form:${id}`));
+}
+
+/** Ids of controls that survive a freeze; set for the duration of one freeze() call. */
+let live: ReadonlySet<string> = new Set();
+const isLive = (el: any) => el?.type === "button" && typeof el.action_id === "string" && live.has(el.action_id);
+
 /** One block with its live controls replaced. May return zero, one or two blocks. */
 function freezeBlock(block: Block): Block[] {
   switch (block.type) {
@@ -102,7 +111,7 @@ function freezeBlock(block: Block): Block[] {
       const keep: Block[] = [];
       const lines: string[] = [];
       for (const el of block.elements ?? []) {
-        if (isLink(el)) keep.push(el);
+        if (isLink(el) || isLive(el)) keep.push(el);
         else {
           const value = chosen(el);
           if (value !== undefined) lines.push(line(plain(el.placeholder), value));
@@ -128,7 +137,7 @@ function freezeBlock(block: Block): Block[] {
     case "carousel":
       return [{ ...block, elements: (block.elements ?? []).flatMap(freezeBlock) }];
     case "container":
-      return [{ ...block, child_blocks: freeze(block.child_blocks ?? []) }];
+      return [{ ...block, child_blocks: (block.child_blocks ?? []).flatMap(freezeBlock) }];
     case "layout":
       // A layout item holds one block, so keep the frozen block itself and drop any "chosen" line.
       return [
@@ -158,17 +167,23 @@ function freezeBlock(block: Block): Block[] {
 }
 
 /** Blocks with every live control replaced by what was chosen. Link buttons and feedback stay. */
-export function freeze(blocks: readonly Block[]): Block[] {
-  return blocks.flatMap(freezeBlock);
+export function freeze(blocks: readonly Block[], keep: ReadonlySet<string> = new Set()): Block[] {
+  const outer = live;
+  live = keep;
+  try {
+    return blocks.flatMap(freezeBlock);
+  } finally {
+    live = outer;
+  }
 }
 
 /**
  * A card frozen after a submit-style click: buttons and inputs are replaced
- * with what was chosen, link buttons and feedback buttons stay, and a footer
+ * with what was chosen, link buttons, feedback buttons and Details buttons stay (`keep`), and a footer
  * says who did it and when.
  */
-export function lockedBlocks(blocks: readonly Block[], lock: LockInfo, opts: { note?: string; closedNote?: string } = {}): Block[] {
-  const out = freeze(blocks);
+export function lockedBlocks(blocks: readonly Block[], lock: LockInfo, opts: { note?: string; closedNote?: string; keep?: ReadonlySet<string> } = {}): Block[] {
+  const out = freeze(blocks, opts.keep);
   if (opts.closedNote !== undefined) {
     out.push({ type: "context", elements: [md(esc(opts.closedNote))] });
     return out;

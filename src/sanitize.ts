@@ -1,4 +1,4 @@
-import { EMPTY_CELL_TEXT } from "./blocks.js";
+import { clipTo, EMPTY_CELL_TEXT, LIMITS } from "./blocks.js";
 /**
  * Make blocks safe to send. Slack rejects a whole message (invalid_blocks)
  * when any text object has empty text, and OpenUI 0.1.0 passes those through,
@@ -97,6 +97,8 @@ function sanitizeBlock(block: Block): Block | undefined {
       b.elements = keepClean(b.elements);
       return b.elements.length ? b : undefined;
     case "container":
+      // Slack rejects a container title over 150 characters.
+      if (typeof b.title?.text === "string" && b.title.text.length > LIMITS.containerTitle) b.title = { ...b.title, text: clipTo(b.title.text, LIMITS.containerTitle) };
       b.child_blocks = keepClean(b.child_blocks);
       return b.child_blocks.length ? b : undefined;
     case "layout":

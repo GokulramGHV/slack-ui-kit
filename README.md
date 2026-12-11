@@ -389,8 +389,12 @@ A `Container` may hold an `Actions` row (buttons, a `Form` button, `NumberInput`
 
 ```
 box = Container("Draft", [Section("..."), Tags([...]), Context("..."), row], false, false, "full")
-row = Actions([Form("Edit details", "Save", [...]), Button("Cancel", ...), Button("Create", ..., "primary")])
+row = Actions([Form("Edit details", "Save", [...]), Details("Details", "Draft", $full), Button("Cancel", ...), Button("Create", ..., "primary")])
 ```
+
+A `Details` button shows the full text of something the card keeps short. It opens a
+read-only modal, anyone may press it even when the card is locked, and it never
+sends an event to the bot.
 
 Access, lock and `required` work as at top level: a click inside the container
 is found like any other, a lock replaces the controls inside it with what was
@@ -445,12 +449,14 @@ returning whether a row changed. `MemoryCardStore` is for tests and simple bots.
 | UserSelect | `UserSelect(name, $var)` in `Form` or in `Actions([...])` | Slack `users_select`; state holds one user id, or "" when nobody is chosen. A value that does not match `^[UW][A-Z0-9]{2,}$` counts as empty, so a required field stays unfilled. The check is in `createSlackKit`; `createSlackUI` keeps OpenUI's plain behaviour and does not check ids |
 | MultiUserSelect | `MultiUserSelect(name, $var)` in `Form` or in `Actions([...])` | Slack `multi_users_select`; state holds a list of user ids (invalid ids are dropped) |
 | Carousel | `Carousel([Card...])` | 1 to 10 cards |
-| Container | `Container(title, [blocks], collapsible?, collapsed?, width?)` | up to 10 blocks (more fails the render): Header, Section, Fields, Context, Divider, Image, Markdown, RichText, Table, Tags and an `Actions` row; `width` is `"narrow"`, `"standard"`, `"wide"` or `"full"` (left out when unset) |
+| Container | `Container(title, [blocks], collapsible?, collapsed?, width?)` | up to 10 blocks (more fails the render): Header, Section, Fields, Context, Divider, Image, Markdown, RichText, Table, Tags and an `Actions` row; `width` is `"narrow"`, `"standard"`, `"wide"` or `"full"` (left out when unset); a title over 150 characters is cut to 150, ending in "…" |
 | Layout | `Layout(label, [[Section...]], gridLines?)` | 5 rows of 3 |
 | Feedback | `Feedback(positive?, negative?)` | anyone, never locks |
 | Tags | `Tags([Tag(text, color)])` | 9 colors |
 | Form | `Form(title, submit, [fields], action?, optional?)` | a button that opens a modal. Every field is required to submit, except those named in `optional`, a list of $variable names without the `$` (`null` for `action` when there is none). A `Select` or `MultiSelect` with no options is left out of the modal, not shown as a text box |
 | Alert | `Alert(text, level?)` inside `Form` fields | modals only |
+| Details | `Details(label, title, body)` in `Actions([...])` | a plain button that opens a read-only modal: `title` (cut to 24 characters), a Close button, and `body` as mrkdwn sections of at most 3000 characters, split at a blank line or newline where possible. Over 100 blocks the text is cut and ends with "Text cut, see the ticket for the rest."; an empty body shows "No details.". Anyone can open it, on any card, locked or not, whatever the access rules say. It sends no event to the bot and never changes or locks the card; on a locked card its button stays |
+| Context | `Context(text, imageUrl?, imageAlt?)` | small muted text; an `https` `imageUrl` adds an icon image before the text (`imageAlt` is its description, default "icon"); an empty or non-https URL leaves text only. OpenUI's list of `Image` as the second argument still works |
 
 The same blocks without OpenUI: `blocks.plan(...)`, `blocks.taskCard(...)`,
 `blocks.table(...)`, `blocks.dataTable(...)`, `blocks.card(...)`, and so on.

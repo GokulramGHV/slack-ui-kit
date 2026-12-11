@@ -302,6 +302,51 @@ export const Form = defineBlockComponent({
   },
 });
 
+/**
+ * A button that opens a read-only modal: Details(label, title, body). Saved as a form-like spec with a `readOnly`
+ * flag, the evaluated title and the body, so it opens through the same path as a Form (decide, then views.open).
+ * It has no fields and no submit; pressing it sends nothing to the bot and never locks or changes the card.
+ */
+export const Details = defineBlockComponent({
+  name: "Details",
+  description:
+    'A button that opens a read-only modal showing text, for the full text of something a card shows briefly: Details("Details", "Draft", $full). label is the button text, title the modal title (up to 24 characters), body the text (Slack markdown, any length; long text is split into sections and cut after about 100 sections). Anyone can open it, even on a locked card. It sends nothing to the bot. Goes in an Actions row, next to buttons.',
+  props: z.object({ label: z.string(), title: z.string(), body: z.string() }),
+  render: ({ props, node, ctx }) => {
+    const id = ctx.idFor(node, "form");
+    const label = text(props.label).trim() || "Details";
+    ctx.registerForm(id, { title: text(props.title), submit: "", fields: [], readOnly: true, body: text(props.body) } as any);
+    return [{ type: "actions", elements: [{ type: "button", text: { type: "plain_text", text: label.slice(0, 75) }, action_id: `form:${id}` }] }];
+  },
+});
+
+const isHttps = (u: unknown): u is string => typeof u === "string" && /^https:\/\/\S+$/i.test(u.trim());
+
+/**
+ * Replaces OpenUI's Context: the same small muted line, plus an optional icon before the text.
+ * Context(text, imageUrl, imageAlt): the icon shows only for a non-empty https URL. A list of Image (OpenUI's
+ * own second argument) still works.
+ */
+export const Context = defineBlockComponent({
+  name: "Context",
+  description:
+    'Small muted helper text, e.g. a timestamp or footnote: Context("Created from a thread"). Optional icon shown before the text: Context(text, imageUrl, imageAlt), imageUrl an https URL (anything else shows text only), imageAlt its description (default "icon").',
+  props: z.object({
+    text: z.string(),
+    imageUrl: z.union([z.string(), z.array(S.Image.ref)]).nullable().optional(),
+    imageAlt: z.string().nullable().optional(),
+  }),
+  render: ({ props }) => {
+    const p = props as any;
+    const icons: Block[] = Array.isArray(p.imageUrl)
+      ? p.imageUrl.slice(0, 9).map((img: any) => ({ type: "image", image_url: text(img?.props?.url), alt_text: text(img?.props?.alt) || "image" }))
+      : isHttps(p.imageUrl)
+        ? [{ type: "image", image_url: p.imageUrl.trim(), alt_text: optional(p.imageAlt)?.trim() || "icon" }]
+        : [];
+    return [{ type: "context", elements: [...icons, { type: "mrkdwn", text: text(p.text) }] }];
+  },
+});
+
 export const Option = defineBlockComponent({
   name: "Option",
   description:
@@ -537,8 +582,8 @@ const stockActionItems: unknown[] = stockActions.props.shape.items.element.optio
  */
 export const Actions = defineBlockComponent({
   name: "Actions",
-  description: `${stockActions.description} Also NumberInput(label, $var) for a whole number, TextInput(label, $var, placeholder?, maxLength?) or TextArea(...) for typed text (saved when a button in the row is pressed), and SearchSelect(name, $var, source, multi?) for a long list searched as the user types. A Form may sit in the row: its button opens the form.`,
-  props: z.object({ items: z.array(z.union([...stockActionItems, NumberInput.ref, TextInput.ref, TextArea.ref, SearchSelect.ref, Form.ref] as any)) }),
+  description: `${stockActions.description} Also NumberInput(label, $var) for a whole number, TextInput(label, $var, placeholder?, maxLength?) or TextArea(...) for typed text (saved when a button in the row is pressed), and SearchSelect(name, $var, source, multi?) for a long list searched as the user types. A Form may sit in the row: its button opens the form. So may a Details: its button opens a read-only text modal.`,
+  props: z.object({ items: z.array(z.union([...stockActionItems, NumberInput.ref, TextInput.ref, TextArea.ref, SearchSelect.ref, Form.ref, Details.ref] as any)) }),
   render: ({ props, node, ctx }) => {
     const items = ((props as any).items ?? []).slice(0, 25);
     // Blocks in the order written: consecutive buttons and pickers share one row, and an input block (text box,
@@ -558,8 +603,8 @@ export const Actions = defineBlockComponent({
       if (isElement(n) && (n.typeName === "NumberInput" || n.typeName === "TextInput" || n.typeName === "TextArea" || n.typeName === "SearchSelect")) {
         const b = messageInput(n, ctx);
         if (b) input(b);
-      } else if (isElement(n) && n.typeName === "Form") {
-        for (const b of (Form as any).component({ props: n.props ?? {}, node: n, ctx }) as Block[]) {
+      } else if (isElement(n) && (n.typeName === "Form" || n.typeName === "Details")) {
+        for (const b of ((n.typeName === "Form" ? Form : Details) as any).component({ props: n.props ?? {}, node: n, ctx }) as Block[]) {
           if (b.type === "actions") row.push(...(b.elements ?? []));
         }
       } else {
@@ -581,7 +626,7 @@ export const Actions = defineBlockComponent({
   },
 });
 
-const childRefs = [S.Header.ref, S.Section.ref, S.Fields.ref, S.Context.ref, S.Divider.ref, S.Image.ref, S.Markdown.ref, S.RichText.ref, Table.ref, Tags.ref, Actions.ref] as const;
+const childRefs = [S.Header.ref, S.Section.ref, S.Fields.ref, Context.ref, S.Divider.ref, S.Image.ref, S.Markdown.ref, S.RichText.ref, Table.ref, Tags.ref, Actions.ref] as const;
 
 export const Container = defineBlockComponent({
   name: "Container",
@@ -616,9 +661,10 @@ export const KIT_COMPONENTS: ComponentChanges = {
     { component: Tags, slots: ["Root"] },
     Tag,
     Alert,
+    Details,
     SearchSelect,
   ],
-  override: [Table, Form, Option, Radio, Checkboxes, NumberInput, TextInput, TextArea, TextBox, Actions, UserSelect, MultiUserSelect],
+  override: [Table, Form, Context, Option, Radio, Checkboxes, NumberInput, TextInput, TextArea, TextBox, Actions, UserSelect, MultiUserSelect],
 };
 
 /** A change entry's component name: either a component, or { component, slots }. */
