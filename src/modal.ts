@@ -17,13 +17,22 @@ const CUT_NOTE = "Text cut, see the ticket for the rest.";
 /** Number of ``` fences in a text. */
 const fences = (t: string) => (t.match(/```/g) ?? []).length;
 
+/** A cut must leave a piece longer than a reopened fence ("```\n"). */
+const MIN_CUT = 5;
+
 /** Where to cut `rest` (longer than `limit`): a blank line in the second half of the window, else a newline, else a space, else mid-word. Never inside a `<...>` token or a surrogate pair. */
 function cutPoint(rest: string, limit: number): number {
   const window = rest.slice(0, limit + 1); // the char after the window may itself be the separator
-  let at = window.lastIndexOf("\n\n");
-  if (at < limit / 2) at = window.lastIndexOf("\n");
-  if (at <= 0) at = window.lastIndexOf(" ");
-  if (at <= 0) {
+  // A separator within the first MIN_CUT characters would leave a piece of little or nothing (such as a lone reopened
+  // fence), so it does not count: every cut consumes real text, and the loop in splitText always makes progress.
+  const last = (sep: string) => {
+    const i = window.lastIndexOf(sep);
+    return i >= MIN_CUT ? i : -1;
+  };
+  let at = last("\n\n");
+  if (at < limit / 2) at = last("\n");
+  if (at < 0) at = last(" ");
+  if (at < 0) {
     at = limit;
     const c = rest.charCodeAt(at - 1);
     if (c >= 0xd800 && c <= 0xdbff) at--;
@@ -44,20 +53,32 @@ function cutPoint(rest: string, limit: number): number {
 export function splitText(text: string, max = SECTION_MAX): string[] {
   const out: string[] = [];
   let rest = text.replace(/\r\n?/g, "\n").trim();
+  // A hard cut at `limit`, never between the halves of a surrogate pair.
+  const hard = (limit: number) => (/[\ud800-\udbff]/.test(rest[limit - 1] ?? "") ? limit - 1 : limit);
   while (rest.length > max) {
-    let at = cutPoint(rest, max);
+    let limit = max;
+    let at = cutPoint(rest, limit);
     let odd = fences(rest.slice(0, at)) % 2 === 1;
     // Closing the block needs room for "\n```": cut again, shorter.
     if (odd) {
-      at = cutPoint(rest, max - 4);
+      limit = max - 4;
+      at = cutPoint(rest, limit);
+      odd = fences(rest.slice(0, at)) % 2 === 1;
+    }
+    // Defensive: a cut must consume real text past a reopened fence, or the loop could stall.
+    if (at < MIN_CUT) {
+      at = hard(limit);
       odd = fences(rest.slice(0, at)) % 2 === 1;
     }
     const piece = rest.slice(0, at).trim();
-    rest = rest.slice(at).trim();
+    const remainder = rest.slice(at).trim();
     if (odd) {
       out.push(`${piece}\n\`\`\``);
-      rest = `\`\`\`\n${rest}`;
-    } else if (piece) out.push(piece);
+      rest = `\`\`\`\n${remainder}`;
+    } else {
+      if (piece) out.push(piece);
+      rest = remainder;
+    }
   }
   if (rest) out.push(rest);
   return out;

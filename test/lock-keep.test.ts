@@ -134,4 +134,28 @@ describe("splitText keeps markup whole", () => {
     const many = splitText(Array.from({ length: 60 }, () => "hd").join("\n\n") + "\n\n" + "x".repeat(3000));
     expect(many.length).toBeLessThanOrEqual(3);
   });
+
+  const check = (text: string) => {
+    const parts = splitText(text);
+    for (const p of parts) {
+      expect(p.length).toBeLessThanOrEqual(3000);
+      expect((p.match(/```/g) ?? []).length % 2).toBe(0);
+    }
+    const core = (t: string) => t.replace(/`/g, "").replace(/\s/g, "");
+    expect(parts.map(core).join("")).toBe(core(text));
+    return parts;
+  };
+
+  it("finishes on one long code line, and keeps every section balanced and within 3000", { timeout: 2000 }, () => {
+    const parts = check("```\n" + "z".repeat(5000) + "\n```");
+    expect(parts.length).toBeGreaterThan(1);
+  });
+
+  it("finishes on a long code block of words after an intro line", { timeout: 2000 }, () => {
+    check("see log:\n```\n" + "word ".repeat(1200) + "\n```");
+  });
+
+  it("finishes on a lone code line past the limit, with emoji and no spaces", { timeout: 2000 }, () => {
+    check("```\n" + "😀".repeat(4000) + "\n```");
+  });
 });
